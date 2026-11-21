@@ -1,0 +1,26 @@
+{
+  "note": "Pinned sources for capture-legacy.mjs. Each ref is the origin/main commit the frozen legacy vectors were captured from. Repo paths default to sibling checkouts of this repo and can be overridden on the command line.",
+  "quox-dashboard": {
+    "remote": "github.com/quoxai/quox",
+    "ref": "d879e76e0e3fa3fde4209d9acf0a8af0009c4f1d",
+    "files": {
+      "bundleSigner": "services/collector/lib/bundleSigner.js",
+      "wardCrypto": "services/ward/lib/crypto.js",
+      "voltCanonical": "src/lib/volt/volt-canonical.js"
+    }
+  },
+  "ward-sdk": {
+    "remote": "github.com/quoxai/ward-sdk",
+    "ref": "88b09ecf762a0c2a4cca487d0bd80efb47071c02",
+    "files": {
+      "crypto": "src/crypto.ts"
+    }
+  },
+  "volt-sdk": {
+    "remote": "github.com/quoxai/volt-sdk",
+    "ref": "61e07c03a888480fb1795b693f5c5dc8ae46147a",
+    "files": {
+      "canonical": "src/canonical.ts"
+    }
+  }
+}
