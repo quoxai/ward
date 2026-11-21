@@ -1,0 +1,10 @@
+{
+  "name": "trust-vectors-xcheck",
+  "private": true,
+  "description": "Independent cross-check libraries for build-p1-vectors.mjs (tools only, never a runtime dependency of WARD or any SDK).",
+  "dependencies": {
+    "canonicalize": "5.1.0",
+    "cbor-x": "1.6.9",
+    "cborg": "4.5.8"
+  }
+}
