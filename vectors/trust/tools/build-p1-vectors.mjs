@@ -951,8 +951,11 @@ recorded hashes are sha256 of the recorded preimages.
 
 ### Regenerate / check
 
+\`sh vectors/trust/tools/check-all.sh\` runs this check, the legacy check and (where Go is installed) the
+Go verifier tests in one go; see "Run every check" above. By hand:
+
 \`\`\`
-(cd vectors/trust/tools/xcheck && npm ci)
+npm ci --prefix vectors/trust/tools/xcheck
 node vectors/trust/tools/build-p1-vectors.mjs           # rewrite
 node vectors/trust/tools/build-p1-vectors.mjs --check   # exit 1 if any file differs
 \`\`\`

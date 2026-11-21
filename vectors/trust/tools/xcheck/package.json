@@ -1,10 +1,11 @@
 {
   "name": "trust-vectors-xcheck",
   "private": true,
-  "description": "Independent cross-check libraries for build-p1-vectors.mjs (tools only, never a runtime dependency of WARD or any SDK).",
+  "description": "Pinned tool libraries for the trust vector generators: independent cross-check libraries for build-p1-vectors.mjs, and the TypeScript compiler capture-legacy.mjs uses to transpile the vendored legacy .ts sources (tools only, never a runtime dependency of WARD or any SDK).",
   "dependencies": {
     "canonicalize": "5.1.0",
     "cbor-x": "1.6.9",
-    "cborg": "4.5.8"
+    "cborg": "4.5.8",
+    "typescript": "5.9.3"
   }
 }
