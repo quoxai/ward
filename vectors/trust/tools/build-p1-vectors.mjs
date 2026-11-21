@@ -100,8 +100,14 @@ function utf16Compare(a, b) {
   return a.length - b.length
 }
 
+// Draft Addendum 2 rule 3: nesting depth is at most MAX_DEPTH for parse and
+// canonicalise. Depth = number of enclosing arrays/objects, the container
+// itself included: a scalar is 0, [] is 1, [[]] is 2.
+const MAX_DEPTH = 128
+
 /** RFC 8785. `producer: true` adds the P1 producer rules (NFC). */
-function jcs(v, producer) {
+function jcs(v, producer, depth = 0) {
+  if (v !== null && typeof v === 'object' && depth + 1 > MAX_DEPTH) throw new Reject('DEPTH_EXCEEDED', `nesting deeper than ${MAX_DEPTH}`)
   if (v === null) return 'null'
   if (v === true) return 'true'
   if (v === false) return 'false'
@@ -111,12 +117,12 @@ function jcs(v, producer) {
     return String(v) // ECMA-262 Number::toString, which RFC 8785 3.2.2.3 adopts
   }
   if (typeof v === 'string') return jcsString(v, producer)
-  if (Array.isArray(v)) return '[' + v.map((e) => jcs(e, producer)).join(',') + ']'
+  if (Array.isArray(v)) return '[' + v.map((e) => jcs(e, producer, depth + 1)).join(',') + ']'
   if (typeof v === 'object') {
     const keys = Object.keys(v)
     for (const k of keys) jcsString(k, producer)
     keys.sort(utf16Compare)
-    return '{' + keys.map((k) => jcsString(k, producer) + ':' + jcs(v[k], producer)).join(',') + '}'
+    return '{' + keys.map((k) => jcsString(k, producer) + ':' + jcs(v[k], producer, depth + 1)).join(',') + '}'
   }
   throw new Reject('UNSUPPORTED_TYPE', typeof v)
 }
@@ -130,9 +136,10 @@ function parseStrict(text) {
   let i = 0
   const fail = (m) => { throw new Error(`parse: ${m} at ${i}`) }
   const ws = () => { while (' \t\n\r'.includes(text[i]) && i < text.length) i++ }
-  function value() {
+  function value(depth = 0) {
     ws()
     const c = text[i]
+    if ((c === '{' || c === '[') && depth + 1 > MAX_DEPTH) throw new Reject('DEPTH_EXCEEDED', `nesting deeper than ${MAX_DEPTH}`)
     if (c === '{') {
       i++; const o = Object.create(null); const seen = new Set(); ws()
       if (text[i] === '}') { i++; return o }
@@ -141,7 +148,7 @@ function parseStrict(text) {
         const k = str()
         if (seen.has(k)) throw new Reject('DUPLICATE_KEY', `duplicate member name ${JSON.stringify(k)}`)
         seen.add(k); ws(); if (text[i++] !== ':') fail('expected :')
-        o[k] = value(); ws()
+        o[k] = value(depth + 1); ws()
         if (text[i] === ',') { i++; continue }
         if (text[i] === '}') { i++; return o }
         fail('expected , or }')
@@ -151,7 +158,7 @@ function parseStrict(text) {
       i++; const a = []; ws()
       if (text[i] === ']') { i++; return a }
       for (;;) {
-        a.push(value()); ws()
+        a.push(value(depth + 1)); ws()
         if (text[i] === ',') { i++; continue }
         if (text[i] === ']') { i++; return a }
         fail('expected , or ]')
@@ -196,12 +203,26 @@ function untag(v) {
     const ks = Object.keys(v)
     if (ks.length === 1 && ks[0] === '$f64') return Buffer.from(v.$f64, 'hex').readDoubleBE(0)
     if (ks.length === 1 && ks[0] === '$utf16') return String.fromCharCode(...v.$utf16)
+    if (ks.length === 1 && ks[0] === '$nest') return nestValue(v.$nest)
     const o = Object.create(null)
     for (const k of ks) o[k] = untag(v[k])
     return o
   }
   return v
 }
+// {"$nest": {"depth": D, "container": "array" | "object", "leaf": <tagged>}}
+// is the leaf wrapped in D containers ([x] or {"a": x}). It keeps deep values
+// out of the vector files' own nesting, so a strict loader with the same
+// depth cap can still read them.
+function nestValue(spec) {
+  let v = untag(spec.leaf)
+  for (let d = 0; d < spec.depth; d++) {
+    if (spec.container === 'array') v = [v]
+    else { const o = Object.create(null); o.a = v; v = o }
+  }
+  return v
+}
+const nest = (depth, container, leaf = 0) => ({ $nest: { depth, container, leaf } })
 const f64 = (n) => { const b = Buffer.alloc(8); b.writeDoubleBE(n); return { $f64: b.toString('hex') } }
 const u16 = (s) => ({ $utf16: [...s].flatMap((ch) => { const a = []; for (let k = 0; k < ch.length; k++) a.push(ch.charCodeAt(k)); return a }) })
 
@@ -328,6 +349,20 @@ const JCS_GROUPS = {
     { name: 'lone_surrogate_in_array', source: 'RFC 8785 3.2.2.2', input: [u16('\uDC00')] },
     { name: 'nfd_nested', source: 'draft section 1 producer rule', input: { a: [{ b: 'Å' }] } },
   ],
+  depth: [
+    { name: 'parse_array_128', source: 'draft Addendum 2 rule 3: depth 128 accepted (parse)', input_json_text: '['.repeat(128) + ']'.repeat(128) },
+    { name: 'parse_array_129', source: 'draft Addendum 2 rule 3: depth 129 rejected (parse)', input_json_text: '['.repeat(129) + ']'.repeat(129) },
+    { name: 'parse_object_128', source: 'draft Addendum 2 rule 3: objects count like arrays', input_json_text: '{"a":'.repeat(128) + '0' + '}'.repeat(128) },
+    { name: 'parse_object_129', source: 'draft Addendum 2 rule 3', input_json_text: '{"a":'.repeat(129) + '0' + '}'.repeat(129) },
+    { name: 'parse_mixed_128', source: 'draft Addendum 2 rule 3: alternating objects and arrays', input_json_text: '{"a":['.repeat(64) + '0' + ']}'.repeat(64) },
+    { name: 'parse_mixed_129', source: 'draft Addendum 2 rule 3', input_json_text: '[' + '{"a":['.repeat(64) + '0' + ']}'.repeat(64) + ']' },
+    { name: 'parse_129_in_second_member', source: 'draft Addendum 2 rule 3: every branch counts, not only the first', input_json_text: '[0,' + '['.repeat(128) + ']'.repeat(128) + ']' },
+    { name: 'canon_array_128', source: 'draft Addendum 2 rule 3: depth 128 accepted (canonicalise an in-memory value)', input: nest(128, 'array') },
+    { name: 'canon_array_129', source: 'draft Addendum 2 rule 3: depth 129 rejected (canonicalise)', input: nest(129, 'array') },
+    { name: 'canon_object_128', source: 'draft Addendum 2 rule 3 (canonicalise)', input: nest(128, 'object') },
+    { name: 'canon_object_129', source: 'draft Addendum 2 rule 3 (canonicalise)', input: nest(129, 'object') },
+    { name: 'canon_empty_leaf_129', source: 'draft Addendum 2 rule 3: an empty container is a level (128 arrays around [])', input: nest(128, 'array', []) },
+  ],
 }
 
 function evalJcs(c) {
@@ -363,10 +398,13 @@ for (const [group, cases] of Object.entries(JCS_GROUPS)) {
       xcheckLog.accepted_byte_identical++
     } else {
       let theirs
-      if (r.value === undefined) theirs = 'n/a (parse-time rule; the package takes parsed values, which cannot hold a duplicate key)'
+      if (r.value === undefined && r.jcs.reject === 'DUPLICATE_KEY') theirs = 'n/a (parse-time rule; the package takes parsed values, which cannot hold a duplicate key)'
+      else if (r.value === undefined) theirs = 'n/a (parse-time rule; the depth limit is the draft\'s own, RFC 8785 sets none)'
       else { try { theirs = `emits ${JSON.stringify(canonicalizePkg(r.value))}` } catch (e) { theirs = `throws: ${e.message}` } }
       xcheckLog.rejected.push({ name: `${group}/${c.name}`, ours: r.jcs.reject, canonicalize: theirs })
-      if (r.value !== undefined) assert(theirs.startsWith('throws'), `${group}/${c.name}: we reject ${r.jcs.reject} under pure JCS but canonicalize ${theirs}`)
+      // DEPTH_EXCEEDED is the draft's own limit (Addendum 2 rule 3); RFC 8785 sets none, so the package emits.
+      if (r.value !== undefined && r.jcs.reject === 'DEPTH_EXCEEDED') assert(theirs.startsWith('emits'), `${group}/${c.name}: canonicalize ${theirs}`)
+      else if (r.value !== undefined) assert(theirs.startsWith('throws'), `${group}/${c.name}: we reject ${r.jcs.reject} under pure JCS but canonicalize ${theirs}`)
     }
     // (2) RFC literals
     if ('rfc_output' in c) {
@@ -397,8 +435,8 @@ for (const [group, cases] of Object.entries(JCS_GROUPS)) {
       package: `canonicalize@${XLIBS.canonicalize}`,
       rule: 'every vector whose jcs result is accepted was serialised byte-identically by the canonicalize package; every RFC-sourced vector is also asserted against the RFC text',
     },
-    input_encoding: 'Exactly one of input (tagged JSON value) or input_json_text (JSON text to parse strictly, duplicate member names rejected). Tags: {"$f64": "<16 hex>"} is the IEEE 754 double with those big-endian bits; {"$utf16": [code units]} is that exact UTF-16 string.',
-    result_shape: 'jcs: {output, utf8_hex} | {reject: CODE} is plain RFC 8785 (what a third-party verifier computes). producer: {accept: true} | {reject: CODE} adds the P1 producer rules; when it accepts, the bytes are jcs.utf8_hex unchanged. Codes: DUPLICATE_KEY, NON_FINITE, LONE_SURROGATE, NON_NFC.',
+    input_encoding: 'Exactly one of input (tagged JSON value) or input_json_text (JSON text to parse strictly, duplicate member names rejected). Tags: {"$f64": "<16 hex>"} is the IEEE 754 double with those big-endian bits; {"$utf16": [code units]} is that exact UTF-16 string; {"$nest": {"depth": D, "container": "array"|"object", "leaf": <tagged>}} is the leaf wrapped in D containers ([x] or {"a": x}).',
+    result_shape: 'jcs: {output, utf8_hex} | {reject: CODE} is plain RFC 8785 (what a third-party verifier computes) with the draft depth limit (Addendum 2 rule 3). producer: {accept: true} | {reject: CODE} adds the P1 producer rules; when it accepts, the bytes are jcs.utf8_hex unchanged. Codes: DUPLICATE_KEY, NON_FINITE, LONE_SURROGATE, NON_NFC, DEPTH_EXCEEDED.',
     vectors,
   }
 }
@@ -423,7 +461,7 @@ function testKey(name) {
   const pub = rawPub(priv)
   return { name, seed, priv, pub, key_id: pub.subarray(0, 8).toString('hex'), public_key: b64u(pub) }
 }
-const K = Object.fromEntries(['root', 'root-attacker', 'active', 'facts2', 'approval', 'retired', 'revoked', 'unlisted', 'tsa', 'tsa-untrusted', 'badid'].map((n) => [n, testKey(n)]))
+const K = Object.fromEntries(['root', 'root-attacker', 'active', 'facts2', 'approval', 'retired', 'revoked', 'unlisted', 'tsa', 'tsa-untrusted', 'badid', 'frac'].map((n) => [n, testKey(n)]))
 const sign = (k, bytes) => b64u(edSign(null, Buffer.from(bytes), k.priv))
 
 // ---------------------------------------------------------------------------
@@ -516,9 +554,92 @@ const KEYSET_CASES = [
 ]
 
 // ---------------------------------------------------------------------------
+// Draft Addendum 2 rules 1 and 2: strict times, required-null key fields
+// ---------------------------------------------------------------------------
+// The strict profile: YYYY-MM-DDTHH:MM:SS[.f{1,9}]Z, ASCII digits, uppercase T
+// and Z, no offset, real calendar days (no rollover), hour 0..23, second 0..59.
+// Used here only to assert each vector's times are (or are not) in profile.
+const STRICT_TIME = /^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(\.[0-9]{1,9})?Z$/
+function strictTimeOk(s) {
+  const m = typeof s === 'string' && STRICT_TIME.exec(s)
+  if (!m) return false
+  const [y, mo, d, h, mi, se] = m.slice(1, 7).map(Number)
+  if (mo < 1 || mo > 12) return false
+  const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0)
+  const dim = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mo - 1]
+  return d >= 1 && d <= dim && h <= 23 && mi <= 59 && se <= 59
+}
+const BAD_TIMES = new Set()
+const bad = (t) => { assert(!strictTimeOk(t), `${t} should be outside the strict profile`); BAD_TIMES.add(t); return t }
+
+// A key set whose times carry fractions: issued_at with 3 digits, the frac key's window with 9.
+const FRAC_NB = '2026-07-01T00:00:00.000000001Z'
+const FRAC_NA = '2026-12-31T23:59:59.999999998Z'
+const KEYSET_FRAC = signedKeyset({ ...KS_BODY, seq: 8, issued_at: '2026-11-21T00:00:00.123Z', keys: [...KEYS, keyEntry(K.frac, { purposes: ['report'], not_before: FRAC_NB, not_after: FRAC_NA })] }, [K.root])
+const fracRep = (claimed_time) => base({ keyset: KEYSET_FRAC, artifact: rep({ key: K.frac, claimed_time }) })
+
+// A root-signed key set with one mutation (so the only fault is the mutation).
+function mutatedKeyset(mutate) {
+  const body = structuredClone(KS_BODY)
+  mutate(body)
+  return signedKeyset(body, [K.root])
+}
+const ksBad = (name, description, mutate) => [name, description, base({ keyset: mutatedKeyset(mutate), artifact: rep({ key: K.active }) }), 'KEYSET_INVALID']
+const artBad = (name, description, claimed_time) => [name, description, base({ artifact: rep({ key: K.active, claimed_time: bad(claimed_time) }) }), 'ARTIFACT_INVALID']
+const withAlg = (inputs, alg) => ({ ...inputs, artifact: { ...inputs.artifact, alg } })
+
+const TIME_CASES = [
+  // valid fractions: 0 digits is every case above; 1, 3 and 9 here, in artifacts and in key sets
+  ['TIME_FRACTION_1_DIGIT', 'claimed time with 1 fraction digit is in profile', base({ artifact: rep({ key: K.active, claimed_time: '2026-11-20T12:00:00.5Z' }) }), 'VALID'],
+  ['TIME_FRACTION_3_DIGITS', 'claimed time with 3 fraction digits is in profile', base({ artifact: rep({ key: K.active, claimed_time: '2026-11-20T12:00:00.123Z' }) }), 'VALID'],
+  ['TIME_FRACTION_9_DIGITS', 'claimed time with 9 fraction digits is in profile', base({ artifact: rep({ key: K.active, claimed_time: '2026-11-20T12:00:00.123456789Z' }) }), 'VALID'],
+  ['TIME_FRACTION_KEYSET', 'key set with issued_at at 3 fraction digits and a key window at 9 is valid', base({ keyset: KEYSET_FRAC, artifact: rep({ key: K.active }) }), 'VALID'],
+  ['TIME_FRACTION_AT_NOT_BEFORE', 'claimed time equal to a 9-digit not_before is inside the window', fracRep(FRAC_NB), 'VALID'],
+  ['TIME_FRACTION_SUB_MS_BEFORE_NOT_BEFORE', 'claimed time 1 ns before not_before: outside (millisecond truncation would wrongly say inside)', fracRep('2026-07-01T00:00:00Z'), 'KEY_OUTSIDE_WINDOW'],
+  ['TIME_FRACTION_SUB_MS_AFTER_NOT_AFTER', 'claimed time 1 ns after not_after: outside (millisecond truncation would wrongly say inside)', fracRep('2026-12-31T23:59:59.999999999Z'), 'KEY_OUTSIDE_WINDOW'],
+  ['TIME_FRACTION_MIXED_PRECISION_INSIDE', 'claimed time at 7 digits (.9999999) before a 9-digit not_after (.999999998): compared at full precision, inside', fracRep('2026-12-31T23:59:59.9999999Z'), 'VALID'],
+  // bad times in a key set: KEYSET_INVALID
+  ksBad('KEYSET_TIME_OFFSET', 'issued_at with a +01:00 offset (only Z is in profile)', (b) => { b.issued_at = bad('2026-11-21T01:00:00+01:00') }),
+  ksBad('KEYSET_TIME_LOWERCASE_Z', 'not_before ending in lowercase z', (b) => { b.keys[0].not_before = bad('2026-07-01T00:00:00z') }),
+  ksBad('KEYSET_TIME_LOWERCASE_T', 'not_before with a lowercase t separator', (b) => { b.keys[0].not_before = bad('2026-07-01t00:00:00Z') }),
+  ksBad('KEYSET_TIME_DAY_PAST_MONTH_END', 'not_before 2026-02-30 (V8 Date.parse rolls over to 2026-03-02; the profile rejects)', (b) => { b.keys[3].not_before = bad('2026-02-30T00:00:00Z') }),
+  ksBad('KEYSET_TIME_FEB_29_NON_LEAP', 'not_before 2026-02-29 (2026 is not a leap year)', (b) => { b.keys[1].not_before = bad('2026-02-29T00:00:00Z') }),
+  ksBad('KEYSET_TIME_HOUR_24', 'not_after 24:00:00 (V8 Date.parse reads the next midnight; the profile rejects)', (b) => { b.keys[3].not_after = bad('2026-06-30T24:00:00Z') }),
+  ksBad('KEYSET_TIME_LEAP_SECOND', 'revoked_at with second 60', (b) => { b.keys[4].revoked_at = bad('2026-08-31T23:59:60Z') }),
+  ksBad('KEYSET_TIME_MISSING_SECONDS', 'issued_at without seconds', (b) => { b.issued_at = bad('2026-11-21T00:00Z') }),
+  ksBad('KEYSET_TIME_TEN_FRACTION_DIGITS', 'not_before with 10 fraction digits (at most 9)', (b) => { b.keys[0].not_before = bad('2026-07-01T00:00:00.0000000001Z') }),
+  ksBad('KEYSET_TIME_NON_ASCII_DIGIT', 'issued_at whose first digit is U+0662 ARABIC-INDIC DIGIT TWO (only ASCII digits are in profile)', (b) => { b.issued_at = bad('٢026-11-21T00:00:00Z') }),
+  // rule 2: optional key fields must be present (null when unset)
+  ksBad('KEYSET_FIELD_ABSENT_NOT_AFTER', 'active key entry with not_after absent (must be present, null when unset)', (b) => { delete b.keys[0].not_after }),
+  ksBad('KEYSET_FIELD_ABSENT_REVOKED_AT', 'active key entry with revoked_at absent (must be present, null when unset)', (b) => { delete b.keys[0].revoked_at }),
+  ksBad('KEYSET_FIELD_ABSENT_REVOCATION_REASON', 'retired key entry with revocation_reason absent (must be present, null when unset)', (b) => { delete b.keys[3].revocation_reason }),
+  // bad times in an artifact: ARTIFACT_INVALID
+  artBad('ARTIFACT_TIME_OFFSET', 'claimed time with a +01:00 offset (the same instant as an in-window Z time)', '2026-11-20T13:00:00+01:00'),
+  artBad('ARTIFACT_TIME_LOWERCASE_Z', 'claimed time ending in lowercase z', '2026-11-20T12:00:00z'),
+  artBad('ARTIFACT_TIME_LOWERCASE_T', 'claimed time with a lowercase t separator', '2026-11-20t12:00:00Z'),
+  artBad('ARTIFACT_TIME_DAY_PAST_MONTH_END', 'claimed time 2026-11-31 (V8 Date.parse rolls over to 2026-12-01, inside the window; the profile rejects)', '2026-11-31T12:00:00Z'),
+  artBad('ARTIFACT_TIME_HOUR_24', 'claimed time 24:00:00', '2026-11-20T24:00:00Z'),
+  artBad('ARTIFACT_TIME_LEAP_SECOND', 'claimed time with second 60', '2026-11-20T23:59:60Z'),
+  artBad('ARTIFACT_TIME_MISSING_SECONDS', 'claimed time without seconds', '2026-11-20T12:00Z'),
+  artBad('ARTIFACT_TIME_TEN_FRACTION_DIGITS', 'claimed time with 10 fraction digits', '2026-11-20T12:00:00.1234567890Z'),
+  artBad('ARTIFACT_TIME_NON_ASCII_DIGIT', 'claimed time whose first digit is U+0662 ARABIC-INDIC DIGIT TWO', '٢026-11-20T12:00:00Z'),
+  // rule order around ARTIFACT_INVALID (step 2 in the README rule order)
+  ['UNSUPPORTED_ALG_BEFORE_ARTIFACT_INVALID', 'alg is checked first: a non-Ed25519 alg with a bad claimed time is UNSUPPORTED_ALG', withAlg(base({ artifact: rep({ key: K.active, claimed_time: bad('2026-11-20T24:00:00Z') }) }), 'ES256'), 'UNSUPPORTED_ALG'],
+  ['ARTIFACT_INVALID_NO_KEYSET', 'the claimed time is checked before the no-key-set path: embedded key, no key set, bad time', base({ keyset: null, artifact: rep({ key: K.active, embedded: K.active, claimed_time: bad('2026-11-20T24:00:00Z') }) }), 'ARTIFACT_INVALID'],
+  ['ARTIFACT_INVALID_BEFORE_KEYSET', 'the claimed time is checked before the key set: tampered set and a bad time', base({ keyset: KEYSET_TAMPERED, artifact: rep({ key: K.active, claimed_time: bad('2026-11-20T12:00Z') }) }), 'ARTIFACT_INVALID'],
+  ['ARTIFACT_INVALID_WITH_GOOD_TIME_PROOF', 'a good time proof does not excuse a bad claimed time', base({ artifact: rep({ key: K.retired, claimed_time: bad('2026-02-30T00:00:00Z'), time_proof: timeProof(K.tsa, MSG_BYTES, '2026-03-01T00:00:03Z') }) }), 'ARTIFACT_INVALID'],
+  // a time proof whose time is out of profile is a bad proof: ignored with TIME_PROOF_INVALID
+  ['TIME_PROOF_TIME_DAY_PAST_MONTH_END', 'retired key, trusted proof with time 2026-02-30 (V8 would corroborate 2026-03-02): proof ignored', base({ artifact: rep({ key: K.retired, claimed_time: '2026-03-01T00:00:00Z', time_proof: timeProof(K.tsa, MSG_BYTES, bad('2026-02-30T00:00:00Z')) }) }), 'VALID', [], ['TIME_PROOF_INVALID', 'TIME_UNCORROBORATED']],
+  ['TIME_PROOF_TIME_HOUR_24', 'revoked key, trusted proof at 2026-08-01T24:00:00Z (V8 would read 2026-08-02, before revoked_at): proof ignored, so revoked', base({ artifact: rep({ key: K.revoked, claimed_time: '2026-08-01T00:00:00Z', time_proof: timeProof(K.tsa, MSG_BYTES, bad('2026-08-01T24:00:00Z')) }) }), 'KEY_REVOKED', [], ['TIME_PROOF_INVALID']],
+]
+KEYSET_CASES.push(...TIME_CASES)
+
+// ---------------------------------------------------------------------------
 // CBOR (RFC 8949) encoder for the fixed COSE shapes, deterministic encoding
 // ---------------------------------------------------------------------------
 class Tagged { constructor(tag, value) { this.tag = tag; this.value = value } }
+// A CBOR text string (major 3) carrying these exact bytes, valid UTF-8 or not.
+class RawText { constructor(bytes) { this.bytes = Buffer.from(bytes) } }
 function head(major, n) {
   if (n < 24) return Buffer.from([(major << 5) | n])
   if (n < 0x100) return Buffer.from([(major << 5) | 24, n])
@@ -535,6 +656,7 @@ function cbor(v) {
     return Buffer.concat([head(5, v.size), ...pairs.flat()])
   }
   if (v instanceof Tagged) return Buffer.concat([head(6, v.tag), cbor(v.value)])
+  if (v instanceof RawText) return Buffer.concat([head(3, v.bytes.length), v.bytes])
   throw new Error(`cbor: unsupported ${typeof v}`)
 }
 const xEncoder = new cborx.Encoder({ useRecords: false, mapsAsObjects: false, variableMapSize: true, useFloat32: 0, tagUint8Array: false })
@@ -551,7 +673,22 @@ function norm(v) { // decoded value (either lib) to a comparable plain form
   if (v instanceof Map) return { map: [...v].map(([k, val]) => [norm(k), norm(val)]) }
   return v
 }
+const rawTexts = (v) => v instanceof RawText ? [v] : v instanceof Tagged ? rawTexts(v.value) : Array.isArray(v) ? v.flatMap(rawTexts) : v instanceof Map ? [...v].flatMap(([k, val]) => [...rawTexts(k), ...rawTexts(val)]) : []
+const fatalUtf8 = (b) => { try { new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(b); return true } catch { return false } }
 function crossCheckCbor(name, value, bytes) {
+  // Invalid UTF-8 text (draft Addendum 2 rule 4): neither library can encode it
+  // and both decode it leniently, so assert exactly that, plus that a fatal
+  // WHATWG decoder refuses each such string.
+  const raws = rawTexts(value)
+  if (raws.length) {
+    for (const r of raws) assert(!fatalUtf8(r.bytes), `${name}: RawText ${r.bytes.toString('hex')} is valid UTF-8`)
+    new cborx.Decoder({ mapsAsObjects: false, useRecords: false }).decode(bytes)
+    const tg = []
+    tg[18] = (inner) => new Tagged(18, inner)
+    cborg.decode(bytes, { useMaps: true, tags: tg, strict: true })
+    cborLog.invalid_utf8_lenient++
+    return false
+  }
   // (3) byte-compare with cbor-x and decode with two libraries
   const x = Buffer.from(xEncoder.encode(toX(value)))
   assert(x.equals(bytes), `${name}: cbor-x encodes ${x.toString('hex')}, ours ${bytes.toString('hex')}`)
@@ -561,10 +698,18 @@ function crossCheckCbor(name, value, bytes) {
   const tags = []
   tags[18] = (inner) => new Tagged(18, inner)
   const dg = cborg.decode(bytes, { useMaps: true, tags, strict: true })
-  assert(JSON.stringify(norm(dg)) === intent, `${name}: cborg decode differs`)
+  const dgs = JSON.stringify(norm(dg))
+  if (dgs !== intent) {
+    // cborg drops a leading U+FEFF from text strings; that is the fork draft
+    // Addendum 2 rule 4 pins (KEEP it). Allow exactly that difference, count it.
+    // A stripped label can collide with another; cborg then keeps the last value (Map.set).
+    const stripBom = (v) => typeof v === 'string' ? v.replace(/^\uFEFF/, '') : Array.isArray(v) ? v.map(stripBom) : v instanceof Map ? new Map([...v].map(([k, val]) => [stripBom(k), stripBom(val)])) : v instanceof cborx.Tag ? new cborx.Tag(stripBom(v.value), v.tag) : v
+    assert(intent.includes('"\uFEFF') && dgs === JSON.stringify(norm(stripBom(toX(value)))), `${name}: cborg decode differs`)
+    cborLog.cborg_bom_stripped++
+  }
   return true
 }
-const cborLog = { encodings_cross_checked: 0 }
+const cborLog = { encodings_cross_checked: 0, cborg_bom_stripped: 0, invalid_utf8_lenient: 0 }
 
 // ---------------------------------------------------------------------------
 // Envelopes (draft section 5)
@@ -590,6 +735,8 @@ function coseSign1({ prot, unprot = new Map(), payload, signer, sigOverride }) {
 function diag(v) {
   if (v instanceof Tagged) return `${v.tag}(${diag(v.value)})`
   if (Buffer.isBuffer(v)) return `h'${v.toString('hex')}'`
+  if (v instanceof RawText) return `text(h'${v.bytes.toString('hex')}')`
+  if (typeof v === 'string') return JSON.stringify(v).replace(/\uFEFF/g, '\\ufeff')
   if (Array.isArray(v)) return `[${v.map(diag).join(', ')}]`
   if (v instanceof Map) return `{${[...v].map(([k, val]) => `${diag(k)}: ${diag(val)}`).join(', ')}}`
   return JSON.stringify(v)
@@ -597,15 +744,23 @@ function diag(v) {
 const coseDiag = (prot, unprot, payload, sig) => `18([<< ${diag(prot)} >>, ${diag(unprot)}, h'${payload.toString('hex')}', h'${Buffer.from(sig).toString('hex')}'])`
 
 const envCtx = { keyset: KEYSET, pinned_roots: PINNED_ROOTS, last_seen_seq: null, trusted_time_authorities: TRUSTED_TSA, purpose: 'report', claimed_time: MESSAGE.issued_at }
+// Protected header {1: -8, 3: content type, 4: active kid, "canon": "jcs-rfc8785"} with entries set or added.
+function protWith(entries, withCanon = true) {
+  const m = protectedMap({ kid: K.active.key_id })
+  if (!withCanon) m.delete('canon')
+  for (const [k, v] of entries) m.set(k, v)
+  return m
+}
 function coseCase(name, description, o, code) {
   const prot = o.prot ?? protectedMap({ kid: K.active.key_id })
   const unprot = o.unprot ?? new Map()
   const payload = o.payload ?? MSG_BYTES
   const { bytes, sig } = coseSign1({ prot, unprot, payload, signer: o.signer ?? K.active, sigOverride: o.sigFrom ? coseSign1({ prot: o.sigFrom, payload, signer: K.active }).sig : undefined })
-  return { name, description, inputs: { ...envCtx, envelope: { form: 'cose_sign1', cose_hex: bytes.toString('hex'), diagnostic: coseDiag(prot, unprot, payload, sig) } }, expected_result_code: code, expected_notes: [], expected_warnings: [] }
+  const ctx = o.claimed_time ? { ...envCtx, claimed_time: o.claimed_time } : envCtx
+  return { name, description, inputs: { ...ctx, envelope: { form: 'cose_sign1', cose_hex: bytes.toString('hex'), diagnostic: coseDiag(prot, unprot, payload, sig) } }, expected_result_code: code, expected_notes: [], expected_warnings: [] }
 }
-function jsonCase(name, description, message, signature, code) {
-  return { name, description, inputs: { ...envCtx, envelope: { form: 'json', json: { message, signature } } }, expected_result_code: code, expected_notes: [], expected_warnings: [] }
+function jsonCase(name, description, message, signature, code, extra = {}) {
+  return { name, description, inputs: { ...envCtx, ...extra, envelope: { form: 'json', json: { message, signature } } }, expected_result_code: code, expected_notes: [], expected_warnings: [] }
 }
 const jsonSig = (k) => ({ canon: 'jcs-rfc8785', alg: 'Ed25519', key_id: k.key_id, sig: sign(k, MSG_BYTES) })
 const ENVELOPE_CASES = [
@@ -620,6 +775,20 @@ const ENVELOPE_CASES = [
   coseCase('COSE_UNPROTECTED_KID_SUBSTITUTION', 'valid protected kid plus an unprotected kid (4) naming another key: kid and alg are only accepted protected', { unprot: new Map([[4, Buffer.from(K.facts2.key_id, 'hex')]]) }, 'COSE_HEADER_INVALID'),
   coseCase('COSE_KID_ONLY_UNPROTECTED', 'kid moved to the unprotected header (re-signed without a protected kid)', { prot: protectedMap({ withKid: false }), unprot: new Map([[4, Buffer.from(K.active.key_id, 'hex')]]) }, 'COSE_HEADER_INVALID'),
   coseCase('COSE_PAYLOAD_NOT_CANONICAL', 'validly signed payload that is not the JCS form of itself', { payload: Buffer.from(JSON.stringify(MESSAGE, null, 1), 'utf8') }, 'CANON_MISMATCH'),
+  // draft Addendum 2 rule 4: COSE text strings decode strictly; a leading U+FEFF is KEPT.
+  // Each BOM case is built so a BOM-stripping decoder gets a different result.
+  coseCase('COSE_BOM_CANON_VALUE', 'protected "canon" is U+FEFF + "jcs-rfc8785": kept, it is not the profile id (a BOM-stripping decoder would wrongly say VALID)', { prot: protWith([['canon', '\uFEFFjcs-rfc8785']]) }, 'CANON_UNKNOWN'),
+  coseCase('COSE_BOM_CANON_LABEL', 'the only canon label is U+FEFF + "canon": kept, so "canon" is absent (a BOM-stripping decoder would wrongly say VALID)', { prot: protWith([['\uFEFFcanon', 'jcs-rfc8785']], false) }, 'CANON_UNKNOWN'),
+  coseCase('COSE_BOM_LABEL_BESIDE_CANON', 'protected carries "canon": "jcs-rfc8785" and a distinct label U+FEFF + "canon": kept, two different labels, VALID (a BOM-stripping decoder sees a duplicate label)', { prot: protWith([['canon', 'jcs-rfc8785'], ['\uFEFFcanon', 'x-unknown-profile']]) }, 'VALID'),
+  coseCase('COSE_TEXT_INVALID_UTF8_PROTECTED', 'protected content type (3) text ends in byte 0xff: invalid UTF-8 is COSE_MALFORMED (a lenient decoder would say VALID)', { prot: protWith([[3, new RawText(Buffer.concat([Buffer.from(CONTENT_TYPE, 'utf8'), Buffer.from([0xff])]))]]) }, 'COSE_MALFORMED'),
+  coseCase('COSE_TEXT_OVERLONG_CANON', 'protected "canon" value carries the overlong encoding c0 af: invalid UTF-8 is COSE_MALFORMED (a lenient decoder would say CANON_UNKNOWN)', { prot: protWith([['canon', new RawText(Buffer.concat([Buffer.from('jcs-rfc8785', 'utf8'), Buffer.from([0xc0, 0xaf])]))]]) }, 'COSE_MALFORMED'),
+  coseCase('COSE_TEXT_ENCODED_SURROGATE_UNPROTECTED', 'unprotected map label is a text string holding the encoded surrogate ed a0 80: invalid UTF-8 is COSE_MALFORMED (a lenient decoder would say VALID)', { unprot: new Map([[new RawText([0xed, 0xa0, 0x80]), 0]]) }, 'COSE_MALFORMED'),
+  // draft Addendum 2 rule 3: payload nesting depth
+  coseCase('COSE_PAYLOAD_DEPTH_128', 'payload nested 128 deep is its own JCS form: VALID', { payload: Buffer.from('['.repeat(128) + ']'.repeat(128), 'utf8') }, 'VALID'),
+  coseCase('COSE_PAYLOAD_DEPTH_129', 'validly signed payload nested 129 deep: refused at parse, CANON_MISMATCH', { payload: Buffer.from('['.repeat(129) + ']'.repeat(129), 'utf8') }, 'CANON_MISMATCH'),
+  // draft Addendum 2 rule 1: the claimed time is an artifact time
+  jsonCase('JSON_CLAIMED_TIME_INVALID', 'JSON form, valid signature, claimed time 24:00:00', MESSAGE, jsonSig(K.active), 'ARTIFACT_INVALID', { claimed_time: bad('2026-11-20T24:00:00Z') }),
+  coseCase('COSE_CLAIMED_TIME_INVALID', 'COSE_Sign1, valid signature, claimed time with a +00:00 offset', { claimed_time: bad('2026-11-20T12:00:00+00:00') }, 'ARTIFACT_INVALID'),
 ]
 
 // ---------------------------------------------------------------------------
@@ -660,7 +829,21 @@ for (const v of files['keyset/cases.json'].vectors) {
   if (a.signed_bytes_source.kind === 'jcs-rfc8785') assert(hex(jcs(a.signed_bytes_source.message, true)) === a.signed_bytes_hex, `${v.name}: signed bytes source`)
   if (a.signed_bytes_source.kind === 'ward-tip') assert(hex(a.signed_bytes_source.tip_chain_hash) === a.signed_bytes_hex, `${v.name}: tip bytes`)
 }
-for (const ks of [KEYSET, KEYSET_ATTACKER, KEYSET_BADID]) {
+// Every time in the keyset and envelope vectors is in the strict profile
+// (draft Addendum 2 rule 1) unless it was deliberately made bad().
+{
+  const times = []
+  const ksTimes = (ks) => { if (ks) { times.push(ks.issued_at); for (const k of ks.keys) times.push(k.not_before, k.not_after, k.revoked_at) } }
+  for (const v of files['keyset/cases.json'].vectors) {
+    ksTimes(v.inputs.keyset)
+    times.push(v.inputs.artifact.claimed_time, v.inputs.artifact.time_proof?.statement?.time)
+  }
+  for (const v of ENVELOPE_CASES) { ksTimes(v.inputs.keyset); times.push(v.inputs.claimed_time) }
+  for (const t of times.filter((x) => x != null)) assert(strictTimeOk(t) || BAD_TIMES.has(t), `time ${t} is outside the strict profile but not marked bad`)
+  // and the bad ones really are used
+  for (const t of BAD_TIMES) assert(times.includes(t), `bad time ${t} unused`)
+}
+for (const ks of [KEYSET, KEYSET_ATTACKER, KEYSET_BADID, KEYSET_FRAC]) {
   const { set_signatures, ...body } = ks
   const signer = Object.values(K).find((k) => k.key_id === set_signatures[0].key_id)
   assert(edVerify(null, Buffer.from(jcs(body, true)), createPublicKey(signer.priv), Buffer.from(set_signatures[0].sig, 'base64url')), 'keyset self-signature')
@@ -693,47 +876,60 @@ signed key set plus its exact signed bytes).
 
 - canon/jcs: ${xcheckLog.accepted_byte_identical} of ${jcsCount} vectors are accepted under plain RFC 8785; all ${xcheckLog.accepted_byte_identical} are byte-identical with \`canonicalize@${XLIBS.canonicalize}\` (Samuel Erdtman, RFC 8785 co-author). ${xcheckLog.rfc_literals_asserted} expectations are also asserted against literal text copied from RFC 8785 (Appendix B table, 3.2.3 output, 3.2.4 UTF-8 hex, 3.2.3 sort order). Rejected vectors and what the package does with them:
 ${xcheckLog.rejected.map((r) => `  - \`${r.name}\`: ours ${r.ours}; canonicalize ${r.canonicalize}`).join('\n')}
-- envelope: ${cborLog.encodings_cross_checked} CBOR encodings (protected headers, Sig_structures, COSE_Sign1) are byte-identical with \`cbor-x@${XLIBS['cbor-x']}\` and decode to the intended structure with both \`cbor-x\` and \`cborg@${XLIBS.cborg}\` (strict mode).
+- canon/jcs depth: the 128 limit is the draft's own (Addendum 2 rule 3); RFC 8785 sets none, so \`canonicalize\` emits the in-memory depth-129 values that we reject (asserted).
+- envelope: ${cborLog.encodings_cross_checked} CBOR encodings (protected headers, Sig_structures, COSE_Sign1) are byte-identical with \`cbor-x@${XLIBS['cbor-x']}\` and decode to the intended structure with both \`cbor-x\` and \`cborg@${XLIBS.cborg}\` (strict mode). Two observed library behaviours are asserted, not hidden:
+  - \`cborg\` drops a leading U+FEFF from text strings (\`cbor-x\` keeps it). Rule 4 pins KEEP; the ${cborLog.cborg_bom_stripped} encodings where \`cborg\` differs are asserted to differ by exactly that (a stripped label that collides keeps the last value).
+  - Neither library rejects invalid UTF-8 in a text string (both substitute U+FFFD). The ${cborLog.invalid_utf8_lenient} encodings carrying one are asserted to decode leniently in both and to be refused by a fatal WHATWG \`TextDecoder\`; they are not byte-compared (neither library can encode them).
 - keys: Ed25519 seed derivation and signing are checked against RFC 8032 section 7.1 TEST 1 first.
 
 ### canon/jcs format
 
 \`{ profile: "jcs-rfc8785", group, independent_check, input_encoding, result_shape, vectors: [{name, source, input | input_json_text, jcs, producer}] }\`
 
-- \`input\` is tagged JSON: \`{"$f64": "<16 hex>"}\` is the IEEE 754 double with those big-endian bits; \`{"$utf16": [units]}\` is that exact UTF-16 string. \`input_json_text\` is parsed strictly (duplicate member names rejected).
+- \`input\` is tagged JSON: \`{"$f64": "<16 hex>"}\` is the IEEE 754 double with those big-endian bits; \`{"$utf16": [units]}\` is that exact UTF-16 string; \`{"$nest": {"depth": D, "container": "array"|"object", "leaf": <tagged>}}\` is the leaf wrapped in D containers (\`[x]\` or \`{"a": x}\`), so a deep value does not deepen the vector file itself. \`input_json_text\` is parsed strictly (duplicate member names rejected).
 - \`jcs\` is what plain RFC 8785 produces: \`{output, utf8_hex}\` or \`{reject: CODE}\`. A third-party JCS verifier must match it.
 - \`producer\` adds the draft section 1 producer rules (reject non-NFC strings and member names): \`{accept: true}\` (bytes unchanged) or \`{reject: CODE}\`.
-- Codes: \`DUPLICATE_KEY\`, \`NON_FINITE\`, \`LONE_SURROGATE\`, \`NON_NFC\`.
+- Codes: \`DUPLICATE_KEY\`, \`NON_FINITE\`, \`LONE_SURROGATE\`, \`NON_NFC\`, \`DEPTH_EXCEEDED\`.
+- Depth (draft Addendum 2 rule 3): parse and canonicalise both refuse nesting deeper than 128 with \`DEPTH_EXCEEDED\`, in plain JCS too. Depth counts enclosing arrays and objects, the container itself included: a scalar is 0, \`[]\` is 1, \`[[]]\` is 2.
 - Note: the RFC 8785 section 3.2.3 sort sample contains U+FB33, which is not NFC, so our producers refuse it even though plain JCS accepts it. Verifiers compute plain JCS; producers refuse.
 
 ### keyset and envelope format
 
 Each vector is \`{name, description, inputs, expected_result_code, expected_notes, expected_warnings}\`.
 
-- keyset \`inputs\`: \`{keyset | null, pinned_roots, last_seen_seq | null, trusted_time_authorities, artifact}\`; \`artifact\` is \`{alg, key_id, purpose, sig, signed_bytes_hex, signed_bytes_source, claimed_time, embedded_public_key?, time_proof?}\`. Keys and signatures are base64url without padding. Times are RFC 3339 UTC.
+- keyset \`inputs\`: \`{keyset | null, pinned_roots, last_seen_seq | null, trusted_time_authorities, artifact}\`; \`artifact\` is \`{alg, key_id, purpose, sig, signed_bytes_hex, signed_bytes_source, claimed_time, embedded_public_key?, time_proof?}\`. Keys and signatures are base64url without padding. Times follow the strict profile below.
 - envelope \`inputs\`: the same context plus \`purpose\`, \`claimed_time\` and \`envelope\`: \`{form: "json", json: {message, signature: {canon, alg, key_id, sig}}}\` or \`{form: "cose_sign1", cose_hex, diagnostic}\`.
 - Time proofs here are \`test-time-statement-v0\` (a test TSA key signs jcs({digest_alg, digest: sha256(signed bytes), time})). This is a P1 STAND-IN: real RFC 3161 TSR vectors come in P4, and log inclusion proofs in P6.
 - All keys are TEST ONLY (fixed public seeds, see \`keyset/test-keys.json\`). Never production.
+
+### Pinned rules (draft Addendum 2)
+
+- Times (\`issued_at\`, \`not_before\`, \`not_after\`, \`revoked_at\`, the artifact's claimed time, a time proof's time): exactly \`YYYY-MM-DDTHH:MM:SS[.f{1,9}]Z\`, ASCII digits, uppercase \`T\` and \`Z\`, no other offset, a real calendar day (no rollover; leap years per the Gregorian rule), hour 00 to 23, second 00 to 59. Times are compared at the full given precision (nanoseconds; never truncated to milliseconds). A bad time in a key set is \`KEYSET_INVALID\`; a bad claimed time is \`ARTIFACT_INVALID\`; a time proof whose time is out of profile is a bad proof (ignored, \`TIME_PROOF_INVALID\`).
+- Key entry fields \`not_after\`, \`revoked_at\` and \`revocation_reason\` must be present, \`null\` when unset; absent is \`KEYSET_INVALID\`.
+- JSON nesting depth at most 128 for parse and canonicalise (see canon/jcs format).
+- CBOR text strings in COSE decode strictly: invalid UTF-8 (including overlong forms and encoded surrogates) is \`COSE_MALFORMED\`, wherever the string sits (protected or unprotected, label or value). A leading U+FEFF is an ordinary character, kept, never stripped (a WHATWG decoder needs \`fatal: true, ignoreBOM: true\`).
+- NFC is a producer rule only (signing); verifiers follow plain JCS bytes.
 
 ### Rule order (the first failing rule names the result)
 
 Key set path (draft section 4):
 
 1. \`alg\` must be \`Ed25519\`, else \`UNSUPPORTED_ALG\`.
-2. No key set: with an embedded key, verify with it: \`INTEGRITY_ONLY\` if it verifies, else \`SIGNATURE_INVALID\`. Without one: \`UNKNOWN_KEY\`.
-3. Key set: a \`set_signatures\` entry by a pinned root must verify over jcs(set minus set_signatures), else \`KEYSET_SIGNATURE_INVALID\` (a malformed set is \`KEYSET_INVALID\`). \`seq < last_seen_seq\` is \`KEYSET_ROLLBACK\` (equal is fine).
-4. Entries whose \`key_id\` equals the artifact's: none is \`UNKNOWN_KEY\`; if none of them re-derives to that key_id from its public key, \`KEY_ID_MISMATCH\`. Each re-deriving candidate is evaluated (steps 5 to 10); the first VALID wins, else the first candidate's result.
-5. Purpose not listed: \`KEY_PURPOSE\`.
-6. Embedded key not byte-equal to the resolved key: \`EMBEDDED_KEY_MISMATCH\`.
-7. Signature over the signed bytes: \`SIGNATURE_INVALID\`.
-8. Time proof, if present: trusted TSA, signature verifies, digest equals sha256(signed bytes). A proof that fails any of these is ignored with warning \`TIME_PROOF_INVALID\`. A good proof's time is the corroborated time.
-9. Revoked key: VALID with note \`SIGNED_BEFORE_REVOCATION\` only if the corroborated time is before \`revoked_at\`; otherwise \`KEY_REVOKED\`. The claimed time never counts.
-10. Window: T = corroborated time, else claimed time. \`T < not_before\` or \`T > not_after\` is \`KEY_OUTSIDE_WINDOW\`. A retired key with no corroborated time is VALID with warning \`TIME_UNCORROBORATED\`.
+2. The claimed time must be in the strict time profile, else \`ARTIFACT_INVALID\` (before any key set work, with or without a key set or time proof).
+3. No key set: with an embedded key, verify with it: \`INTEGRITY_ONLY\` if it verifies, else \`SIGNATURE_INVALID\`. Without one: \`UNKNOWN_KEY\`.
+4. Key set (structure first, including every time and required-null field: \`KEYSET_INVALID\`): a \`set_signatures\` entry by a pinned root must verify over jcs(set minus set_signatures), else \`KEYSET_SIGNATURE_INVALID\` (a malformed set is \`KEYSET_INVALID\`). \`seq < last_seen_seq\` is \`KEYSET_ROLLBACK\` (equal is fine).
+5. Entries whose \`key_id\` equals the artifact's: none is \`UNKNOWN_KEY\`; if none of them re-derives to that key_id from its public key, \`KEY_ID_MISMATCH\`. Each re-deriving candidate is evaluated (steps 6 to 11); the first VALID wins, else the first candidate's result.
+6. Purpose not listed: \`KEY_PURPOSE\`.
+7. Embedded key not byte-equal to the resolved key: \`EMBEDDED_KEY_MISMATCH\`.
+8. Signature over the signed bytes: \`SIGNATURE_INVALID\`.
+9. Time proof, if present: trusted TSA, signature verifies, digest equals sha256(signed bytes). A proof that fails any of these is ignored with warning \`TIME_PROOF_INVALID\`. A good proof's time is the corroborated time.
+10. Revoked key: VALID with note \`SIGNED_BEFORE_REVOCATION\` only if the corroborated time is before \`revoked_at\`; otherwise \`KEY_REVOKED\`. The claimed time never counts.
+11. Window: T = corroborated time, else claimed time. \`T < not_before\` or \`T > not_after\` is \`KEY_OUTSIDE_WINDOW\`. A retired key with no corroborated time is VALID with warning \`TIME_UNCORROBORATED\`.
 
 Envelope path, before the rules above:
 
 - JSON: \`signature.canon\` must be \`jcs-rfc8785\` (else \`CANON_UNKNOWN\`); signed bytes = jcs(message).
-- COSE_Sign1: must decode as tag 18 with four elements (else \`COSE_MALFORMED\`). Protected \`1\` must be \`-8\` (else \`UNSUPPORTED_ALG\`); protected \`4\` (kid, 8 bytes) is required and the unprotected map must not carry \`1\` or \`4\` (else \`COSE_HEADER_INVALID\`); protected \`"canon"\` must be \`jcs-rfc8785\` (else \`CANON_UNKNOWN\`); the payload must equal jcs(parse(payload)) (else \`CANON_MISMATCH\`). Signed bytes = the Sig_structure; key_id = hex(kid).
+- COSE_Sign1: must decode as tag 18 with four elements, every text string strict UTF-8 (else \`COSE_MALFORMED\`). Protected \`1\` must be \`-8\` (else \`UNSUPPORTED_ALG\`); protected \`4\` (kid, 8 bytes) is required and the unprotected map must not carry \`1\` or \`4\` (else \`COSE_HEADER_INVALID\`); protected \`"canon"\` must be \`jcs-rfc8785\` (else \`CANON_UNKNOWN\`); the payload must equal jcs(parse(payload)) (else \`CANON_MISMATCH\`). Signed bytes = the Sig_structure; key_id = hex(kid).
 
 Result codes used by these vectors: ${allCodes.map((c) => `\`${c}\``).join(', ')}. \`KEY_OUTSIDE_WINDOW\`, \`KEYSET_SIGNATURE_INVALID\`, \`KEYSET_ROLLBACK\`, \`KEYSET_INVALID\`, \`KEY_ID_MISMATCH\`, \`SIGNATURE_INVALID\`, \`UNSUPPORTED_ALG\`, \`COSE_HEADER_INVALID\`, \`COSE_MALFORMED\`, \`CANON_UNKNOWN\` and \`CANON_MISMATCH\` are named here for rules the draft states without a code; they go into the spec text with these names.
 
