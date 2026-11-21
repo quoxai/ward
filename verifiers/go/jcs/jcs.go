@@ -12,12 +12,13 @@ import (
 //
 // Errors (as *Error): NON_FINITE for NaN or an infinity, LONE_SURROGATE for a
 // string or member name holding an unpaired surrogate, UNSUPPORTED_VALUE for
-// a Go value outside the model. Within an object, member names are checked in
+// a Go value outside the model, DEPTH_EXCEEDED for nesting deeper than
+// MaxDepth. Within an object, member names are checked in
 // document order before any member value, then values in canonical order,
 // matching the reference.
 func Canonicalize(v Value) ([]byte, error) {
 	var out []uint16
-	out, err := serialize(out, v)
+	out, err := serialize(out, v, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +78,13 @@ func compareUTF16(a, b String) int {
 	return len(a) - len(b)
 }
 
-func serialize(out []uint16, v Value) ([]uint16, error) {
+func serialize(out []uint16, v Value, depth int) ([]uint16, error) {
+	switch v.(type) {
+	case []Value, *Object:
+		if depth+1 > MaxDepth {
+			return nil, fail(DepthExceeded, "nesting deeper than "+strconv.Itoa(MaxDepth))
+		}
+	}
 	switch x := v.(type) {
 	case nil:
 		return appendASCII(out, "null"), nil
@@ -101,7 +108,7 @@ func serialize(out []uint16, v Value) ([]uint16, error) {
 				out = append(out, ',')
 			}
 			var err error
-			if out, err = serialize(out, e); err != nil {
+			if out, err = serialize(out, e, depth+1); err != nil {
 				return nil, err
 			}
 		}
@@ -132,7 +139,7 @@ func serialize(out []uint16, v Value) ([]uint16, error) {
 			out = append(out, p.text...)
 			out = append(out, ':')
 			var err error
-			if out, err = serialize(out, p.val); err != nil {
+			if out, err = serialize(out, p.val, depth+1); err != nil {
 				return nil, err
 			}
 		}

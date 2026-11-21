@@ -67,7 +67,7 @@ type Keyset struct {
 var (
 	b64url    = regexp.MustCompile(`^[A-Za-z0-9_-]*$`)
 	hex16     = regexp.MustCompile(`^[0-9a-f]{16}$`)
-	rfc3339Z  = regexp.MustCompile(`^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?Z$`)
+	rfc3339Z  = regexp.MustCompile(`^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]{1,9}))?Z$`)
 	maxSafeIn = float64(1<<53 - 1)
 )
 
@@ -83,14 +83,27 @@ func DecodeBase64URL(s string) ([]byte, bool) {
 	return b, true
 }
 
-// ParseUTCTime parses an RFC 3339 UTC timestamp ("...Z") to epoch milliseconds,
-// with the reference's Date.parse semantics: month 1..12, day 1..31 (a day past
-// the month's end rolls over), hour 0..24 (24 only as exactly 24:00:00),
-// minute and second 0..59, fractional seconds truncated to milliseconds.
-func ParseUTCTime(s string) (int64, bool) {
+// Time is an instant under the strict time profile, at the full given
+// precision: seconds since the epoch plus nanoseconds (0..999999999).
+type Time struct {
+	Sec  int64
+	Nsec int64
+}
+
+// Before reports whether t is strictly earlier than u.
+func (t Time) Before(u Time) bool { return t.Sec < u.Sec || (t.Sec == u.Sec && t.Nsec < u.Nsec) }
+
+// After reports whether t is strictly later than u.
+func (t Time) After(u Time) bool { return u.Before(t) }
+
+// ParseUTCTime parses a time under the strict RFC 3339 UTC profile (draft
+// Addendum 2 rule 1): YYYY-MM-DDTHH:MM:SS[.f{1,9}]Z, ASCII digits, uppercase
+// T and Z, no other offset, a real calendar day (no rollover), hour 00..23,
+// second 00..59. Fractions are kept at full precision (never truncated).
+func ParseUTCTime(s string) (Time, bool) {
 	m := rfc3339Z.FindStringSubmatch(s)
 	if m == nil {
-		return 0, false
+		return Time{}, false
 	}
 	n := func(x string) int64 {
 		var v int64
@@ -100,28 +113,25 @@ func ParseUTCTime(s string) (int64, bool) {
 		return v
 	}
 	y, mo, d, hh, mi, ss := n(m[1]), n(m[2]), n(m[3]), n(m[4]), n(m[5]), n(m[6])
-	var ms int64
-	fracNonZero := false
+	if mo < 1 || mo > 12 || d < 1 || hh > 23 || mi > 59 || ss > 59 {
+		return Time{}, false
+	}
+	dim := [12]int64{31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}[mo-1]
+	if mo == 2 && y%4 == 0 && (y%100 != 0 || y%400 == 0) {
+		dim = 29
+	}
+	if d > dim {
+		return Time{}, false
+	}
+	var nsec int64
 	if f := m[7]; f != "" {
-		digits := f[1:]
-		ms = n((digits + "00")[:3])
-		for i := 0; i < len(digits); i++ {
-			if digits[i] != '0' {
-				fracNonZero = true
-			}
-		}
+		nsec = n((f + "00000000")[:9])
 	}
-	if mo < 1 || mo > 12 || d < 1 || d > 31 || hh > 24 || mi > 59 || ss > 59 {
-		return 0, false
-	}
-	if hh == 24 && (mi != 0 || ss != 0 || fracNonZero) {
-		return 0, false
-	}
-	return ((daysFromCivil(y, mo, d)*24+hh)*60+mi)*60000 + ss*1000 + ms, true
+	return Time{Sec: ((daysFromCivil(y, mo, d)*24+hh)*60+mi)*60 + ss, Nsec: nsec}, true
 }
 
 // daysFromCivil is days since 1970-01-01 in the proleptic Gregorian calendar
-// (H. Hinnant); a day past the month's end rolls over.
+// (H. Hinnant).
 func daysFromCivil(y, m, d int64) int64 {
 	if m <= 2 {
 		y--

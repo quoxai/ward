@@ -33,9 +33,6 @@ func ParseUTF8(b []byte) (Value, error) {
 	return Parse(units)
 }
 
-// maxDepth bounds nesting so hostile input cannot exhaust the stack.
-const maxDepth = 512
-
 type parser struct {
 	s []uint16
 	i int
@@ -198,10 +195,10 @@ func (p *parser) number() (Value, error) {
 }
 
 func (p *parser) value(depth int) (Value, error) {
-	if depth > maxDepth {
-		return nil, p.fail("nesting too deep")
-	}
 	p.ws()
+	if c := p.peek(); (c == '{' || c == '[') && depth+1 > MaxDepth {
+		return nil, fail(DepthExceeded, "nesting deeper than "+strconv.Itoa(MaxDepth)+" at offset "+strconv.Itoa(p.i))
+	}
 	switch c := p.peek(); {
 	case c == '{':
 		p.i++

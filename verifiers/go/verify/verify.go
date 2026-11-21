@@ -6,13 +6,16 @@
 //
 // Rule order (vectors/trust/README.md "Rule order"):
 //  1. alg must be Ed25519, else UNSUPPORTED_ALG.
-//  2. No key set: embedded key gives at most INTEGRITY_ONLY; none is UNKNOWN_KEY.
-//  3. Key set signature by a pinned root, seq not below last seen.
-//  4. Resolve key_id (UNKNOWN_KEY, KEY_ID_MISMATCH); try each re-deriving candidate.
-//  5. Purpose (KEY_PURPOSE). 6. Embedded key equality (EMBEDDED_KEY_MISMATCH).
-//  7. Signature (SIGNATURE_INVALID). 8. Time proof (bad proof ignored, TIME_PROOF_INVALID warning).
-//  9. Revocation (KEY_REVOKED unless a proof predates revoked_at: note SIGNED_BEFORE_REVOCATION).
-//  10. Window (KEY_OUTSIDE_WINDOW); retired without proof warns TIME_UNCORROBORATED.
+//  2. Claimed time in the strict time profile, else ARTIFACT_INVALID.
+//  3. No key set: embedded key gives at most INTEGRITY_ONLY; none is UNKNOWN_KEY.
+//  4. Key set structure (KEYSET_INVALID), signature by a pinned root, seq not below last seen.
+//  5. Resolve key_id (UNKNOWN_KEY, KEY_ID_MISMATCH); try each re-deriving candidate.
+//  6. Purpose (KEY_PURPOSE). 7. Embedded key equality (EMBEDDED_KEY_MISMATCH).
+//  8. Signature (SIGNATURE_INVALID). 9. Time proof (bad proof ignored, TIME_PROOF_INVALID warning).
+//  10. Revocation (KEY_REVOKED unless a proof predates revoked_at: note SIGNED_BEFORE_REVOCATION).
+//  11. Window (KEY_OUTSIDE_WINDOW); retired without proof warns TIME_UNCORROBORATED.
+//
+// Times are compared at full precision (keyset.Time).
 //
 // Mirrors ward-sdk src/verify-artifact.ts.
 package verify
@@ -38,6 +41,7 @@ const (
 	KeyIDMismatch       = "KEY_ID_MISMATCH"
 	SignatureInvalid    = "SIGNATURE_INVALID"
 	UnsupportedAlg      = "UNSUPPORTED_ALG"
+	ArtifactInvalid     = "ARTIFACT_INVALID"
 	KeysetInvalid       = keyset.Invalid
 	KeysetSigInvalid    = keyset.SignatureInvalid
 	KeysetRollback      = keyset.Rollback
@@ -75,7 +79,8 @@ type Artifact struct {
 	// Sig is the base64url Ed25519 signature.
 	Sig         string
 	SignedBytes []byte
-	// ClaimedTime is the time the artifact claims (RFC 3339 UTC). Never trusted for revocation.
+	// ClaimedTime is the time the artifact claims (strict RFC 3339 UTC profile,
+	// else ARTIFACT_INVALID). Never trusted for revocation.
 	ClaimedTime string
 	// EmbeddedPublicKey is the base64url raw public key carried inside the artifact, if any.
 	EmbeddedPublicKey *string
@@ -105,19 +110,20 @@ func member(o *jcs.Object, name string) jcs.Value { v, _ := o.Get(name); return 
 
 // checkTimeProof verifies a test-time-statement-v0 proof (a trusted time
 // authority signs jcs({digest_alg: "sha-256", digest: hex sha256(signed bytes),
-// time})) and returns the corroborated time in epoch ms. It is the P1
+// time})) and returns the corroborated time. It is the P1
 // stand-in for an RFC 3161 TSR (P4) or a log inclusion proof (P6).
-func checkTimeProof(proof jcs.Value, signed []byte, tsas []keyset.PinnedKey) (int64, bool) {
+func checkTimeProof(proof jcs.Value, signed []byte, tsas []keyset.PinnedKey) (keyset.Time, bool) {
+	none := keyset.Time{}
 	p, ok := jcs.AsObject(proof)
 	if !ok {
-		return 0, false
+		return none, false
 	}
 	if t, _ := jcs.AsString(member(p, "type")); t != "test-time-statement-v0" {
-		return 0, false
+		return none, false
 	}
 	st, ok := jcs.AsObject(member(p, "statement"))
 	if !ok {
-		return 0, false
+		return none, false
 	}
 	tsaID, idOK := jcs.AsString(member(p, "tsa_key_id"))
 	var tsa *keyset.PinnedKey
@@ -128,35 +134,35 @@ func checkTimeProof(proof jcs.Value, signed []byte, tsas []keyset.PinnedKey) (in
 		}
 	}
 	if tsa == nil {
-		return 0, false
+		return none, false
 	}
 	raw, ok := keyset.DecodeBase64URL(tsa.PublicKey)
 	if !ok || len(raw) != 32 || keyset.KeyIDFromRaw(raw) != tsa.KeyID {
-		return 0, false
+		return none, false
 	}
 	if alg, _ := jcs.AsString(member(st, "digest_alg")); alg != "sha-256" {
-		return 0, false
+		return none, false
 	}
 	sum := sha256.Sum256(signed)
 	if d, ok := jcs.AsString(member(st, "digest")); !ok || d != hex.EncodeToString(sum[:]) {
-		return 0, false
+		return none, false
 	}
 	ts, _ := jcs.AsString(member(st, "time"))
 	t, ok := keyset.ParseUTCTime(ts)
 	if !ok {
-		return 0, false
+		return none, false
 	}
 	stBytes, err := jcs.Canonicalize(st)
 	if err != nil {
-		return 0, false
+		return none, false
 	}
 	sig, ok := member(p, "sig").(jcs.String)
 	if !ok {
-		return 0, false
+		return none, false
 	}
 	sigS, _ := sig.GoString()
 	if !keyset.VerifyEd25519(raw, stBytes, sigS) {
-		return 0, false
+		return none, false
 	}
 	return t, true
 }
@@ -195,7 +201,7 @@ func evaluateCandidate(key keyset.Key, a Artifact, tsas []keyset.PinnedKey) Resu
 
 	warnings := []string{}
 	notes := []string{}
-	var proven int64
+	var proven keyset.Time
 	hasProof := false
 	if a.TimeProof != nil {
 		proven, hasProof = checkTimeProof(a.TimeProof, a.SignedBytes, tsas)
@@ -205,12 +211,12 @@ func evaluateCandidate(key keyset.Key, a Artifact, tsas []keyset.PinnedKey) Resu
 	}
 
 	if key.Status == "revoked" {
-		var revokedAt int64
+		var revokedAt keyset.Time
 		revOK := false
 		if key.RevokedAt != nil {
 			revokedAt, revOK = keyset.ParseUTCTime(*key.RevokedAt)
 		}
-		if !hasProof || !revOK || !(proven < revokedAt) {
+		if !hasProof || !revOK || !proven.Before(revokedAt) {
 			return r(KeyRevoked, nil, warnings)
 		}
 		notes = append(notes, NoteSignedBeforeRevocation)
@@ -221,11 +227,11 @@ func evaluateCandidate(key keyset.Key, a Artifact, tsas []keyset.PinnedKey) Resu
 		t, tOK = keyset.ParseUTCTime(a.ClaimedTime)
 	}
 	nb, nbOK := keyset.ParseUTCTime(key.NotBefore)
-	outside := !tOK || !nbOK || t < nb
+	outside := !tOK || !nbOK || t.Before(nb)
 	if key.NotAfter != nil {
 		na, naOK := keyset.ParseUTCTime(*key.NotAfter)
 		// not_after was validated at parse time, so naOK holds.
-		if naOK && t > na {
+		if naOK && t.After(na) {
 			outside = true
 		}
 	}
@@ -242,6 +248,9 @@ func evaluateCandidate(key keyset.Key, a Artifact, tsas []keyset.PinnedKey) Resu
 func VerifyArtifact(a Artifact, ctx Context) Result {
 	if a.Alg != "Ed25519" {
 		return Fail(UnsupportedAlg, "alg "+a.Alg)
+	}
+	if _, ok := keyset.ParseUTCTime(a.ClaimedTime); !ok {
+		return Fail(ArtifactInvalid, "claimed time is not strict RFC 3339 UTC")
 	}
 	if ctx.Keyset == nil {
 		if a.EmbeddedPublicKey == nil {

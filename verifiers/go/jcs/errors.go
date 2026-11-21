@@ -8,7 +8,14 @@ const (
 	LoneSurrogate    = "LONE_SURROGATE"
 	UnsupportedValue = "UNSUPPORTED_VALUE"
 	ParseError       = "PARSE_ERROR"
+	DepthExceeded    = "DEPTH_EXCEEDED"
 )
+
+// MaxDepth is the maximum JSON nesting depth for parse and canonicalise
+// (draft Addendum 2 rule 3). Depth counts enclosing arrays and objects, the
+// container itself included: a scalar is 0, [] is 1, [[]] is 2. Deeper is
+// DEPTH_EXCEEDED.
+const MaxDepth = 128
 
 // Error is returned for any input the profile refuses; Code is the shared code.
 type Error struct {

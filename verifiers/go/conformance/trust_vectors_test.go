@@ -170,6 +170,23 @@ func untag(t *testing.T, v jcs.Value) jcs.Value {
 					s[i] = uint16(u.(float64))
 				}
 				return s
+			case "$nest":
+				// {"$nest": {depth, container: "array" | "object", leaf}}: leaf wrapped in depth containers
+				spec, ok := jcs.AsObject(x.Members[0].Value)
+				if !ok {
+					t.Fatal("bad $nest")
+				}
+				depth, _ := get(t, spec, "depth").(float64)
+				container := str(t, spec, "container")
+				v := untag(t, get(t, spec, "leaf"))
+				for d := 0; d < int(depth); d++ {
+					if container == "array" {
+						v = []jcs.Value{v}
+					} else {
+						v = &jcs.Object{Members: []jcs.Member{{Key: jcs.String{'a'}, Value: v}}}
+					}
+				}
+				return v
 			}
 		}
 		out := &jcs.Object{}
