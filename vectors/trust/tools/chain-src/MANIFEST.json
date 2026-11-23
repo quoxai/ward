@@ -3,12 +3,17 @@
   "repos": {
     "ward-sdk": {
       "remote": "github.com/quoxai/ward-sdk",
-      "ref": "1a54e28d54d9641ab960a0d9f2d6ede4ac8426fa",
+      "ref": "b4d87e4e78bc73a9eb9c6f2ee967abe7e9a716b9",
       "files": {
         "src/crypto.ts": {
-          "sha256": "dfd2d12a150d559d04bf9d3c1eea0e1b4c7686f106015525a0f3099fe0365c3f",
-          "git_blob": "33e58a4686166d5ed56537f80bc8faf45641e12e",
-          "bytes": 10202
+          "sha256": "9374571a86684e70158c1e755b5f196bc6bfb7fd3c61e8966a0238ff5453b1d7",
+          "git_blob": "2c97a3969f12d605bf4319b9a6b106f480740547",
+          "bytes": 12288
+        },
+        "src/nfc.ts": {
+          "sha256": "6a662e3a65a12d248b423140bb710b24a26df44d6e54f73500122be19a7fece9",
+          "git_blob": "3a19a591539b18ac333fcda93a302fcd20494b3b",
+          "bytes": 3432
         },
         "src/sign.ts": {
           "sha256": "ca38fb81f364908ad8d7fae124f9301b66fdceb043817112032bc22628c414eb",
@@ -21,14 +26,14 @@
           "bytes": 5416
         },
         "src/types.ts": {
-          "sha256": "4d7b1b649e491984d023742331aa19d90b7b0ccc53ddb10b4919bb776547ddda",
-          "git_blob": "bb5af1b2ceeb2e96a5721d6bac3aafcc7ae7158b",
-          "bytes": 3986
+          "sha256": "107d0dd454725a2193173beadabdaf824c6393ec19f655b1ae0afcf5e43139a5",
+          "git_blob": "26ddd77aaf4f32592995fd0c282df72fd3173fcf",
+          "bytes": 4472
         },
         "src/verify.ts": {
-          "sha256": "991ef310da04e52ce41ae664c614818b2d9938a30712367c4817c418547ac47f",
-          "git_blob": "b6f3665d2e00049db0eba14fa942fa12ed853f56",
-          "bytes": 18399
+          "sha256": "d737d45a8098002b8710ac9d5aed627cde25f98952e1a13e7d782c02468794af",
+          "git_blob": "8005b59c07a3a42021b2a1b62151364713a39c81",
+          "bytes": 20081
         },
         "conformance/fixtures/manifest.json": {
           "sha256": "cb957f2d37176a7c156b49fd91233c5a5e28b1be28c2ab8616d96128aad3bf42",

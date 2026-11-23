@@ -65,11 +65,6 @@ function fail(msg) {
 }
 function assert(cond, msg) { if (!cond) fail(msg) }
 
-// NFC expectations come from String.prototype.normalize, so they are pinned to one Unicode
-// version (TRUST-LAYER-P9; ward-sdk src/nfc.ts NFC_TESTED_UNICODE, quoxproof.nfc pins Python's
-// unicodedata the same way). A host on any other version refuses to generate or check.
-const NFC_UNICODE = '17.0'
-assert(process.versions.unicode === NFC_UNICODE, `NFC expectations are generated on Unicode ${NFC_UNICODE}; this Node reports ${process.versions.unicode}`)
 
 // ---------------------------------------------------------------------------
 // Vendored sources
@@ -110,6 +105,12 @@ if (VENDOR_MODE) {
   console.log(`wrote ${MANIFEST_PATH.slice(REPO_ROOT.length + 1)}`)
   process.exit(0)
 }
+
+// NFC expectations come from String.prototype.normalize, so they are pinned to one Unicode
+// version (TRUST-LAYER-P9; ward-sdk src/nfc.ts NFC_TESTED_UNICODE, quoxproof.nfc pins Python's
+// unicodedata the same way). A host on any other version refuses to generate or check (vendoring, above, runs anywhere).
+const NFC_UNICODE = '17.0'
+assert(process.versions.unicode === NFC_UNICODE, `NFC expectations are generated on Unicode ${NFC_UNICODE}; this Node reports ${process.versions.unicode}`)
 
 if (!existsSync(MANIFEST_PATH)) fail('tools/chain-src/MANIFEST.json missing; run with --vendor on a host with the ward-sdk checkout')
 const MANIFEST = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8'))
@@ -338,7 +339,7 @@ const CODES = ['DUPLICATE_KEY', 'NON_FINITE', 'INTEGER_RANGE', 'NON_INTEGER', 'L
 const canonFile = {
   profile: 'ward-canon-1',
   producer: 'ward-sdk src/crypto.ts canonicalize (and src/strict-json.ts parseStrictJson for input_json_text)',
-  source: sourceInfo(['src/crypto.ts', 'src/strict-json.ts']),
+  source: sourceInfo(['src/crypto.ts', 'src/nfc.ts', 'src/strict-json.ts']),
   notes: 'WARD SPEC 3.2 (WARD-CANON-1). `ward_sdk` is what the pinned TS reference did; `expect` is what a conforming verifier must do: the same result, with a throw named by its code. `outside_latin1` marks vectors with a string outside U+0000..U+00FF, where a verifier without Unicode normalisation tables cannot decide NFC.',
   input_encoding: 'Tagged JSON as in canon/jcs: {"$f64": "<16 hex>"} is that IEEE 754 double; {"$utf16": [units]} is that exact UTF-16 string; {"$nest": {depth, container, leaf}} wraps leaf in depth containers. input_json_text is parsed strictly (duplicate member names rejected).',
   result_shape: '`expect` is {output, utf8_hex, sha256} or {reject: CODE}; `ward_sdk` is {output, utf8_hex, sha256} or {throws: message}.',
@@ -665,7 +666,7 @@ for (const pair of pipe.delimiter_injection) {
 const chainFile = {
   profile_dispatch: 'per entry on ward_version: "0.1" is ward-pipe-v0.1 (SPEC Appendix A), "0.2" is the ward-canon-1 hash body (SPEC 4.4)',
   producer: 'ward-sdk src/verify.ts verifyChain',
-  source: sourceInfo(['src/verify.ts', 'src/crypto.ts', 'src/sign.ts', 'src/types.ts']),
+  source: sourceInfo(['src/verify.ts', 'src/crypto.ts', 'src/nfc.ts', 'src/sign.ts', 'src/types.ts']),
   notes: 'Every `expected` is the JSON of what the pinned ward-sdk verifyChain returned for `input` (run as ward-sdk conformance runs it: verifyChain(chain_id, entries, {tips, publicKey, expectedKeyId, requireSignatures})). For the ward-sdk fixtures it is also asserted equal to the status and reason in ward-sdk conformance/fixtures/manifest.json, and for spec_v0_2_single_chain to the published verification-result.json. Tip keys of the generated cases are TEST ONLY (keyset/test-keys.json).',
   input_shape: '{chain_id, entries, tips | null, public_key_pem | null (SPKI), public_key | null (the same key, raw base64url), expected_key_id | null, require_signatures}',
   vectors: chainVectors,
@@ -726,8 +727,8 @@ Known ward-sdk behaviour recorded as is (a verifier matching these vectors match
 
 | Verifier | jcs-rfc8785 | ward-canon-1 | ward-pipe-v0.1 | quox-sortkeys-v1 | chain walk |
 |---|---|---|---|---|---|
-| TypeScript (\`@quox/ward\`) | yes | yes (NFC decided on Unicode 17.0; other versions refuse non-Latin-1 as \`NFC_UNVERIFIABLE\`) | yes | stub | yes (the reference) |
-| Python (\`quoxproof\`) | yes | yes (NFC decided fully with \`unicodedata\` on Unicode 15.0.0, no vector skipped; other versions refuse non-Latin-1 as \`NFC_UNVERIFIABLE\`) | yes | stub | yes (\`quoxproof.chain.verify_ward_chain\`; all vectors, identical except free-text \`details.message\`) |
+| TypeScript (\`@quox/ward\`) | yes | yes (NFC decided when every code point is assigned in the local Unicode data; a locally unassigned one is \`NFC_UNVERIFIABLE\`) | yes | stub | yes (the reference) |
+| Python (\`quoxproof\`) | yes | yes (NFC decided with \`unicodedata\` when every code point is assigned locally, else \`NFC_UNVERIFIABLE\`; no vector skipped on 15.0.0) | yes | stub | yes (\`quoxproof.chain.verify_ward_chain\`; all vectors, identical except free-text \`details.message\`) |
 | Go (\`verifiers/go\`) | yes (plain JCS; no NFC producer rule) | yes, NFC decided only inside U+0000..U+00FF (see below) | yes | not yet | yes (\`chain\` package, \`ward-verify-go chain\`) |
 | Rust | pending | pending | pending | pending | pending |
 

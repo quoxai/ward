@@ -52,13 +52,15 @@ values WARD hashes it never conflicts with JCS. The same depth limit applies.
 | Verifier | jcs-rfc8785 | ward-canon-1 | ward-pipe-v0.1 | quox-sortkeys-v1 |
 |---|---|---|---|---|
 | TypeScript (`@quox/ward`) | yes | yes (non-integers and nesting over 128 rejected since ward-sdk 79c9578, finding FND_01M84HWG1A6KESWYMXY2XP0RDM) | yes (existing v0.1 code) | stub |
-| Python (`quoxproof`) | yes | yes (strict, `quoxproof.wardcanon`; NFC decided fully with `unicodedata` on Unicode 15.0.0, so no vector is skipped there) | yes (`quoxproof.chain`, with the chain walk) | stub |
+| Python (`quoxproof`) | yes | yes (strict, `quoxproof.wardcanon`; NFC decided with `unicodedata`, no vector skipped on Unicode 15.0.0) | yes (`quoxproof.chain`, with the chain walk) | stub |
 | Go (`verifiers/go`) | yes (plain JCS; no NFC producer rule) | yes (NFC decided only inside U+0000..U+00FF; elsewhere refused as `NFC_UNVERIFIABLE`) | yes | not yet |
 | quox-dashboard collector | yes (TRUST-LAYER P1) | yes (v0.2 writer, off by default) | yes | yes (production code) |
 
 "stub" means the profile is recognised and refused honestly rather than guessed.
 
-NFC is pinned so a verdict never depends on the machine: TypeScript decides NFC on Unicode 17.0, Python on
-Unicode 15.0.0; other versions refuse non-Latin-1 as `NFC_UNVERIFIABLE` (Latin-1 decided everywhere, as Go
-does), so two verifiers agree or one refuses, never silently differ. The vector generators refuse to run
-on any Unicode version but 17.0.
+NFC verdicts never depend on the machine. By Unicode's Normalization Stability policy (UAX #15), a string
+whose code points are all assigned in a Unicode version has the same NFC status in every later version, so
+TypeScript and Python decide NFC whenever every code point is assigned in their local Unicode data, and
+refuse a string holding a locally unassigned code point (General_Category Cn, noncharacters excepted) as
+`NFC_UNVERIFIABLE`, verifier and writer alike. Go decides only inside U+0000..U+00FF. Two verifiers agree
+or one refuses, never silently differ. The vector generators run only on Unicode 17.0, for reproducibility.
