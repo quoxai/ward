@@ -7,9 +7,10 @@
 // for step, so that the shared vectors in vectors/trust/chain give identical
 // status, reason, details and warnings. Recorded as is, from the reference:
 //
-//   - Step 0 (well-formedness) runs over every entry before anything else and
-//     applies the NFC and "::" rules to v0.1 entries too (SPEC Appendix A asks
-//     for a warning there instead; both verifiers need the same fix).
+//   - Step 0 (well-formedness) runs over every entry before anything else.
+//     For ward_version "0.1" entries the NFC / well-formed-Unicode rule and
+//     the "::" prohibition are warnings, not SCHEMA_INVALID (SPEC Appendix A);
+//     they are listed first in an INTACT result's warnings.
 //   - The v0.1 hash uses the chain_id the walker was given; the v0.2 hash uses
 //     the entry's own chain_id.
 //
@@ -353,8 +354,9 @@ type step0 struct {
 
 // wellFormedness is ward-sdk validateEntryWellFormedness. undecided names the
 // first hash-body field whose NFC could not be decided (only reported when
-// nothing definite fails).
-func wellFormedness(e entry) (fail *step0, undecided string) {
+// nothing definite fails). For a ward_version "0.1" entry the "::" and NFC /
+// well-formed rules append to warnings instead of failing (SPEC Appendix A).
+func wellFormedness(e entry, warnings *[]string) (fail *step0, undecided string) {
 	for _, f := range hashBodyStringFields {
 		v, present := e.get(f)
 		if present && v == nil {
@@ -385,17 +387,35 @@ func wellFormedness(e entry) (fail *step0, undecided string) {
 	if !known {
 		return &step0{"source_kind", "enum", "unrecognized source_kind: " + jsUTF8(kind)}, ""
 	}
+	version, _ := e.str("ward_version")
+	legacy := jsUTF8(version) == LegacyVersion
+	seqText := jsString(seqV, true)
 	if cid, _ := e.str("chain_id"); strings.Contains(jsUTF8(cid), "::") {
-		return &step0{"chain_id", "reserved-delimiter", `chain_id MUST NOT contain "::" (SPEC §5.2)`}, ""
+		if !legacy {
+			return &step0{"chain_id", "reserved-delimiter", `chain_id MUST NOT contain "::" (SPEC §5.2)`}, ""
+		}
+		*warnings = append(*warnings, "entry seq "+seqText+` is ward_version 0.1 and its chain_id contains the reserved "::"; accepted under the legacy hash scheme, where a v0.2 entry is SCHEMA_INVALID, and meta-chain references to this chain are ambiguous to parse (SPEC Appendix A)`)
+	}
+	notNFC := func(f string) *step0 {
+		if !legacy {
+			return &step0{f, "nfc-well-formed", f + " is not well-formed Unicode in NFC (WARD-CANON-1 rule 3)"}
+		}
+		*warnings = append(*warnings, "entry seq "+seqText+" is ward_version 0.1 and its "+f+" is not well-formed Unicode in NFC; accepted under the legacy hash scheme, where a v0.2 entry is SCHEMA_INVALID (SPEC Appendix A)")
+		return nil
 	}
 	for _, f := range hashBodyStringFields {
 		s, _ := e.str(f)
 		if _, wf := s.GoString(); !wf {
-			return &step0{f, "nfc-well-formed", f + " is not well-formed Unicode in NFC (WARD-CANON-1 rule 3)"}, ""
+			if r := notNFC(f); r != nil {
+				return r, ""
+			}
+			continue
 		}
 		switch wardcanon.CheckNFC(s) {
 		case wardcanon.NotNFC:
-			return &step0{f, "nfc-well-formed", f + " is not well-formed Unicode in NFC (WARD-CANON-1 rule 3)"}, ""
+			if r := notNFC(f); r != nil {
+				return r, ""
+			}
 		case wardcanon.Unknown:
 			if undecided == "" {
 				undecided = f
@@ -441,8 +461,9 @@ func Verify(chainID string, entries []jcs.Value, opts Options) Result {
 
 	// Step 0: every entry, before anything else.
 	var undecided []Detail
+	legacyWarnings := []string{}
 	for _, e := range es {
-		f, u := wellFormedness(e)
+		f, u := wellFormedness(e, &legacyWarnings)
 		if f != nil {
 			return broken("SCHEMA_INVALID", e.detail("seq", "seq"), e.detail("ward_entry_id", "ward_entry_id"),
 				Detail{Key: "field", Value: jcs.Str(f.field)}, Detail{Key: "rule", Value: jcs.Str(f.rule)}, Detail{Key: "message", Value: jcs.Str(f.message)})
@@ -452,14 +473,14 @@ func Verify(chainID string, entries []jcs.Value, opts Options) Result {
 				{Key: "message", Value: jcs.Str(u + " is outside U+0000..U+00FF: NFC cannot be decided without Unicode normalisation data")}}
 		}
 	}
-	r := walk(chainID, genesis, es, opts, broken)
+	r := walk(chainID, genesis, es, opts, broken, legacyWarnings)
 	if undecided != nil && r.Status != Broken {
 		return Result{Status: Unverifiable, ChainID: chainID, Reason: wardcanon.NFCUnverifiable, Details: undecided}
 	}
 	return r
 }
 
-func walk(chainID, genesis string, es []entry, opts Options, broken func(string, ...Detail) Result) Result {
+func walk(chainID, genesis string, es []entry, opts Options, broken func(string, ...Detail) Result, legacyWarnings []string) Result {
 	seqOf := func(e entry) float64 { v, _ := e.get("seq"); return v.(float64) }
 	strOf := func(e entry, n string) string { s, _ := e.str(n); return jsUTF8(s) }
 	jstr := func(s string) jcs.Value { return jcs.Str(s) }
@@ -477,7 +498,7 @@ func walk(chainID, genesis string, es []entry, opts Options, broken func(string,
 	type src struct{ kind, id string }
 	seen := map[src]bool{}
 	prev := genesis
-	warnings := []string{}
+	warnings := append([]string{}, legacyWarnings...)
 	sawCurrent := false
 	for i, e := range es {
 		if seqOf(e) != float64(i+1) {

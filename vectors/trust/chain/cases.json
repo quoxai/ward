@@ -4,9 +4,9 @@
   "source": {
     "repo": "ward-sdk",
     "remote": "github.com/quoxai/ward-sdk",
-    "commit": "79c9578a7e8e7bf47579f2c0a7183685cbed03e7",
+    "commit": "f4c3be90a6911df3e74a4cc489c70ef3cfa4f44e",
     "files": {
-      "src/verify.ts": "3cba02173bdf7ee5aeb2daeca298787ef4fd4c21",
+      "src/verify.ts": "b6f3665d2e00049db0eba14fa942fa12ed853f56",
       "src/crypto.ts": "4b04ed104e4b3502a14c0dbc1c7d0e1d3ad8c4f5",
       "src/sign.ts": "d7e276675c19f786baa635eb31995f156e6f6db8",
       "src/types.ts": "bb5af1b2ceeb2e96a5721d6bac3aafcc7ae7158b"
@@ -1782,6 +1782,382 @@
           "field": "chain_id",
           "rule": "reserved-delimiter",
           "message": "chain_id MUST NOT contain \"::\" (SPEC §5.2)"
+        }
+      }
+    },
+    {
+      "name": "v0_1_nfd_source_id_intact_warning",
+      "source": {
+        "repo": "ward",
+        "path": "vectors/trust/tools/build-chain-vectors.mjs"
+      },
+      "description": "v0.1 entry 2 with a non-NFC source_id (e + U+0301): INTACT with the Appendix A warning",
+      "input": {
+        "chain_id": "ward:org/acme/env/production",
+        "entries": [
+          {
+            "ward_version": "0.1",
+            "ward_entry_id": "01WARD-P9-E001",
+            "chain_id": "ward:org/acme/env/production",
+            "seq": 1,
+            "witnessed_at": "2026-11-21T09:00:01.000Z",
+            "source_kind": "AEE",
+            "source_id": "aee-p9-1",
+            "payload_hash": "2e6709af8dbfe7cd5abb2f716924848e527b4486c30c4509b0e4aa8171987335",
+            "prev_chain_hash": "508e6f57afa9718a9ab41d4168f6fb76b98a3b5428b02a979339969aac651f4f",
+            "issuer_id": "quox-collector",
+            "chain_hash": "c0de079f5b14f8ecb5ead1166142baa68c0b0be9499d78de060d77e7b8c6b14c"
+          },
+          {
+            "ward_version": "0.1",
+            "ward_entry_id": "01WARD-P9-E002",
+            "chain_id": "ward:org/acme/env/production",
+            "seq": 2,
+            "witnessed_at": "2026-11-21T09:00:02.000Z",
+            "source_kind": "AEE",
+            "source_id": "café",
+            "payload_hash": "bddd3a6e5dab59fa05fa8fb0d789a3c2ad3c9982dcc4a368f3d5719f421ffda8",
+            "prev_chain_hash": "c0de079f5b14f8ecb5ead1166142baa68c0b0be9499d78de060d77e7b8c6b14c",
+            "issuer_id": "quox-collector",
+            "chain_hash": "388c02193c5b215777873bfee6aafc9444c31d39ad93b713825c799ef0ee132d"
+          }
+        ],
+        "tips": null,
+        "public_key_pem": null,
+        "public_key": null,
+        "expected_key_id": null,
+        "require_signatures": false
+      },
+      "expected": {
+        "status": "INTACT",
+        "chain_id": "ward:org/acme/env/production",
+        "ward_version": "0.1",
+        "entry_count": 2,
+        "head_seq": 2,
+        "head_chain_hash": "388c02193c5b215777873bfee6aafc9444c31d39ad93b713825c799ef0ee132d",
+        "genesis_verified": true,
+        "tips_verified": 0,
+        "signatures_verified": 0,
+        "warnings": [
+          "entry seq 2 is ward_version 0.1 and its source_id is not well-formed Unicode in NFC; accepted under the legacy hash scheme, where a v0.2 entry is SCHEMA_INVALID (SPEC Appendix A)"
+        ]
+      }
+    },
+    {
+      "name": "v0_1_nfd_source_id_as_v0_2_schema_invalid",
+      "source": {
+        "repo": "ward",
+        "path": "vectors/trust/tools/build-chain-vectors.mjs"
+      },
+      "description": "the same entries declared v0.2 (stored chain_hash kept): Step 0 rejects the non-NFC source_id",
+      "input": {
+        "chain_id": "ward:org/acme/env/production",
+        "entries": [
+          {
+            "ward_version": "0.2",
+            "ward_entry_id": "01WARD-P9-E001",
+            "chain_id": "ward:org/acme/env/production",
+            "seq": 1,
+            "witnessed_at": "2026-11-21T09:00:01.000Z",
+            "source_kind": "AEE",
+            "source_id": "aee-p9-1",
+            "payload_hash": "2e6709af8dbfe7cd5abb2f716924848e527b4486c30c4509b0e4aa8171987335",
+            "prev_chain_hash": "508e6f57afa9718a9ab41d4168f6fb76b98a3b5428b02a979339969aac651f4f",
+            "issuer_id": "quox-collector",
+            "chain_hash": "c0de079f5b14f8ecb5ead1166142baa68c0b0be9499d78de060d77e7b8c6b14c"
+          },
+          {
+            "ward_version": "0.2",
+            "ward_entry_id": "01WARD-P9-E002",
+            "chain_id": "ward:org/acme/env/production",
+            "seq": 2,
+            "witnessed_at": "2026-11-21T09:00:02.000Z",
+            "source_kind": "AEE",
+            "source_id": "café",
+            "payload_hash": "bddd3a6e5dab59fa05fa8fb0d789a3c2ad3c9982dcc4a368f3d5719f421ffda8",
+            "prev_chain_hash": "c0de079f5b14f8ecb5ead1166142baa68c0b0be9499d78de060d77e7b8c6b14c",
+            "issuer_id": "quox-collector",
+            "chain_hash": "388c02193c5b215777873bfee6aafc9444c31d39ad93b713825c799ef0ee132d"
+          }
+        ],
+        "tips": null,
+        "public_key_pem": null,
+        "public_key": null,
+        "expected_key_id": null,
+        "require_signatures": false
+      },
+      "expected": {
+        "status": "BROKEN",
+        "chain_id": "ward:org/acme/env/production",
+        "reason": "SCHEMA_INVALID",
+        "details": {
+          "seq": 2,
+          "ward_entry_id": "01WARD-P9-E002",
+          "field": "source_id",
+          "rule": "nfc-well-formed",
+          "message": "source_id is not well-formed Unicode in NFC (WARD-CANON-1 rule 3)"
+        }
+      }
+    },
+    {
+      "name": "v0_1_nfd_two_fields_intact_warnings",
+      "source": {
+        "repo": "ward",
+        "path": "vectors/trust/tools/build-chain-vectors.mjs"
+      },
+      "description": "v0.1 entry with two non-NFC fields: one warning per field, in hash-body field order",
+      "input": {
+        "chain_id": "ward:org/acme/env/production",
+        "entries": [
+          {
+            "ward_version": "0.1",
+            "ward_entry_id": "Zoë",
+            "chain_id": "ward:org/acme/env/production",
+            "seq": 1,
+            "witnessed_at": "2026-11-21T09:00:01.000Z",
+            "source_kind": "AEE",
+            "source_id": "Ångström",
+            "payload_hash": "2e6709af8dbfe7cd5abb2f716924848e527b4486c30c4509b0e4aa8171987335",
+            "prev_chain_hash": "508e6f57afa9718a9ab41d4168f6fb76b98a3b5428b02a979339969aac651f4f",
+            "issuer_id": "quox-collector",
+            "chain_hash": "5c68dc0f63405bc236b8d149d9ccb0f4c8df8b0e99825bf63f5d75e13db28913"
+          }
+        ],
+        "tips": null,
+        "public_key_pem": null,
+        "public_key": null,
+        "expected_key_id": null,
+        "require_signatures": false
+      },
+      "expected": {
+        "status": "INTACT",
+        "chain_id": "ward:org/acme/env/production",
+        "ward_version": "0.1",
+        "entry_count": 1,
+        "head_seq": 1,
+        "head_chain_hash": "5c68dc0f63405bc236b8d149d9ccb0f4c8df8b0e99825bf63f5d75e13db28913",
+        "genesis_verified": true,
+        "tips_verified": 0,
+        "signatures_verified": 0,
+        "warnings": [
+          "entry seq 1 is ward_version 0.1 and its ward_entry_id is not well-formed Unicode in NFC; accepted under the legacy hash scheme, where a v0.2 entry is SCHEMA_INVALID (SPEC Appendix A)",
+          "entry seq 1 is ward_version 0.1 and its source_id is not well-formed Unicode in NFC; accepted under the legacy hash scheme, where a v0.2 entry is SCHEMA_INVALID (SPEC Appendix A)"
+        ]
+      }
+    },
+    {
+      "name": "v0_1_lone_surrogate_intact_warning",
+      "source": {
+        "repo": "ward",
+        "path": "vectors/trust/tools/build-chain-vectors.mjs"
+      },
+      "description": "v0.1 entry whose ward_entry_id holds an unpaired surrogate: INTACT with the Appendix A warning (the v0.1 hash encodes it as U+FFFD)",
+      "input": {
+        "chain_id": "ward:org/acme/env/production",
+        "entries": [
+          {
+            "ward_version": "0.1",
+            "ward_entry_id": "01WARD-P9-\ud800",
+            "chain_id": "ward:org/acme/env/production",
+            "seq": 1,
+            "witnessed_at": "2026-11-21T09:00:01.000Z",
+            "source_kind": "AEE",
+            "source_id": "aee-p9-1",
+            "payload_hash": "2e6709af8dbfe7cd5abb2f716924848e527b4486c30c4509b0e4aa8171987335",
+            "prev_chain_hash": "508e6f57afa9718a9ab41d4168f6fb76b98a3b5428b02a979339969aac651f4f",
+            "issuer_id": "quox-collector",
+            "chain_hash": "092e95dc2a43d4bc8a55b19dc19153fbdde123e5717e76e5eb37c74c3e4ca54f"
+          }
+        ],
+        "tips": null,
+        "public_key_pem": null,
+        "public_key": null,
+        "expected_key_id": null,
+        "require_signatures": false
+      },
+      "expected": {
+        "status": "INTACT",
+        "chain_id": "ward:org/acme/env/production",
+        "ward_version": "0.1",
+        "entry_count": 1,
+        "head_seq": 1,
+        "head_chain_hash": "092e95dc2a43d4bc8a55b19dc19153fbdde123e5717e76e5eb37c74c3e4ca54f",
+        "genesis_verified": true,
+        "tips_verified": 0,
+        "signatures_verified": 0,
+        "warnings": [
+          "entry seq 1 is ward_version 0.1 and its ward_entry_id is not well-formed Unicode in NFC; accepted under the legacy hash scheme, where a v0.2 entry is SCHEMA_INVALID (SPEC Appendix A)"
+        ]
+      }
+    },
+    {
+      "name": "v0_1_chain_id_double_colon_intact_warning",
+      "source": {
+        "repo": "ward",
+        "path": "vectors/trust/tools/build-chain-vectors.mjs"
+      },
+      "description": "v0.1 chain whose chain_id contains \"::\": INTACT with one Appendix A warning per entry",
+      "input": {
+        "chain_id": "ward:org/acme::legacy",
+        "entries": [
+          {
+            "ward_version": "0.1",
+            "ward_entry_id": "01WARD-P9-E001",
+            "chain_id": "ward:org/acme::legacy",
+            "seq": 1,
+            "witnessed_at": "2026-11-21T09:00:01.000Z",
+            "source_kind": "AEE",
+            "source_id": "aee-p9-1",
+            "payload_hash": "2e6709af8dbfe7cd5abb2f716924848e527b4486c30c4509b0e4aa8171987335",
+            "prev_chain_hash": "17c318cdb1c8d0d19fdbc442a3deec123aaa20d6754d39223339b98e51545d43",
+            "issuer_id": "quox-collector",
+            "chain_hash": "4f6f078a64914951b5c30fc62021e9eb3ba04c92b31d6bb33a7c9465e8c01f3d"
+          },
+          {
+            "ward_version": "0.1",
+            "ward_entry_id": "01WARD-P9-E002",
+            "chain_id": "ward:org/acme::legacy",
+            "seq": 2,
+            "witnessed_at": "2026-11-21T09:00:02.000Z",
+            "source_kind": "AEE",
+            "source_id": "aee-p9-2",
+            "payload_hash": "bddd3a6e5dab59fa05fa8fb0d789a3c2ad3c9982dcc4a368f3d5719f421ffda8",
+            "prev_chain_hash": "4f6f078a64914951b5c30fc62021e9eb3ba04c92b31d6bb33a7c9465e8c01f3d",
+            "issuer_id": "quox-collector",
+            "chain_hash": "01a511db5fcf3641a1749f89360f6ec2e90da446f420587007e9ab3ddbc1f7c8"
+          }
+        ],
+        "tips": null,
+        "public_key_pem": null,
+        "public_key": null,
+        "expected_key_id": null,
+        "require_signatures": false
+      },
+      "expected": {
+        "status": "INTACT",
+        "chain_id": "ward:org/acme::legacy",
+        "ward_version": "0.1",
+        "entry_count": 2,
+        "head_seq": 2,
+        "head_chain_hash": "01a511db5fcf3641a1749f89360f6ec2e90da446f420587007e9ab3ddbc1f7c8",
+        "genesis_verified": true,
+        "tips_verified": 0,
+        "signatures_verified": 0,
+        "warnings": [
+          "entry seq 1 is ward_version 0.1 and its chain_id contains the reserved \"::\"; accepted under the legacy hash scheme, where a v0.2 entry is SCHEMA_INVALID, and meta-chain references to this chain are ambiguous to parse (SPEC Appendix A)",
+          "entry seq 2 is ward_version 0.1 and its chain_id contains the reserved \"::\"; accepted under the legacy hash scheme, where a v0.2 entry is SCHEMA_INVALID, and meta-chain references to this chain are ambiguous to parse (SPEC Appendix A)"
+        ]
+      }
+    },
+    {
+      "name": "v0_1_chain_id_double_colon_as_v0_2_schema_invalid",
+      "source": {
+        "repo": "ward",
+        "path": "vectors/trust/tools/build-chain-vectors.mjs"
+      },
+      "description": "the same entries declared v0.2 (stored chain_hash kept): Step 0 rejects the \"::\" chain_id",
+      "input": {
+        "chain_id": "ward:org/acme::legacy",
+        "entries": [
+          {
+            "ward_version": "0.2",
+            "ward_entry_id": "01WARD-P9-E001",
+            "chain_id": "ward:org/acme::legacy",
+            "seq": 1,
+            "witnessed_at": "2026-11-21T09:00:01.000Z",
+            "source_kind": "AEE",
+            "source_id": "aee-p9-1",
+            "payload_hash": "2e6709af8dbfe7cd5abb2f716924848e527b4486c30c4509b0e4aa8171987335",
+            "prev_chain_hash": "17c318cdb1c8d0d19fdbc442a3deec123aaa20d6754d39223339b98e51545d43",
+            "issuer_id": "quox-collector",
+            "chain_hash": "4f6f078a64914951b5c30fc62021e9eb3ba04c92b31d6bb33a7c9465e8c01f3d"
+          },
+          {
+            "ward_version": "0.2",
+            "ward_entry_id": "01WARD-P9-E002",
+            "chain_id": "ward:org/acme::legacy",
+            "seq": 2,
+            "witnessed_at": "2026-11-21T09:00:02.000Z",
+            "source_kind": "AEE",
+            "source_id": "aee-p9-2",
+            "payload_hash": "bddd3a6e5dab59fa05fa8fb0d789a3c2ad3c9982dcc4a368f3d5719f421ffda8",
+            "prev_chain_hash": "4f6f078a64914951b5c30fc62021e9eb3ba04c92b31d6bb33a7c9465e8c01f3d",
+            "issuer_id": "quox-collector",
+            "chain_hash": "01a511db5fcf3641a1749f89360f6ec2e90da446f420587007e9ab3ddbc1f7c8"
+          }
+        ],
+        "tips": null,
+        "public_key_pem": null,
+        "public_key": null,
+        "expected_key_id": null,
+        "require_signatures": false
+      },
+      "expected": {
+        "status": "BROKEN",
+        "chain_id": "ward:org/acme::legacy",
+        "reason": "SCHEMA_INVALID",
+        "details": {
+          "seq": 1,
+          "ward_entry_id": "01WARD-P9-E001",
+          "field": "chain_id",
+          "rule": "reserved-delimiter",
+          "message": "chain_id MUST NOT contain \"::\" (SPEC §5.2)"
+        }
+      }
+    },
+    {
+      "name": "v0_1_nfd_warning_then_schema_fault",
+      "source": {
+        "repo": "ward",
+        "path": "vectors/trust/tools/build-chain-vectors.mjs"
+      },
+      "description": "v0.1 entry 1 non-NFC (a warning) and entry 2 with a source_kind outside the enum: the hard Step 0 failure wins",
+      "input": {
+        "chain_id": "ward:org/acme/env/production",
+        "entries": [
+          {
+            "ward_version": "0.1",
+            "ward_entry_id": "01WARD-P9-E001",
+            "chain_id": "ward:org/acme/env/production",
+            "seq": 1,
+            "witnessed_at": "2026-11-21T09:00:01.000Z",
+            "source_kind": "AEE",
+            "source_id": "café",
+            "payload_hash": "2e6709af8dbfe7cd5abb2f716924848e527b4486c30c4509b0e4aa8171987335",
+            "prev_chain_hash": "508e6f57afa9718a9ab41d4168f6fb76b98a3b5428b02a979339969aac651f4f",
+            "issuer_id": "quox-collector",
+            "chain_hash": "b3c8aad9b56ed7824c0f48fb347410b6762a46dff3dc96b73be0144005204e49"
+          },
+          {
+            "ward_version": "0.1",
+            "ward_entry_id": "01WARD-P9-E002",
+            "chain_id": "ward:org/acme/env/production",
+            "seq": 2,
+            "witnessed_at": "2026-11-21T09:00:02.000Z",
+            "source_kind": "SYSLOG",
+            "source_id": "aee-p9-2",
+            "payload_hash": "bddd3a6e5dab59fa05fa8fb0d789a3c2ad3c9982dcc4a368f3d5719f421ffda8",
+            "prev_chain_hash": "b3c8aad9b56ed7824c0f48fb347410b6762a46dff3dc96b73be0144005204e49",
+            "issuer_id": "quox-collector",
+            "chain_hash": "b544c37db8f8b49f73dde53b7048387832441fcb9da36a9b41c735cd5df3943c"
+          }
+        ],
+        "tips": null,
+        "public_key_pem": null,
+        "public_key": null,
+        "expected_key_id": null,
+        "require_signatures": false
+      },
+      "expected": {
+        "status": "BROKEN",
+        "chain_id": "ward:org/acme/env/production",
+        "reason": "SCHEMA_INVALID",
+        "details": {
+          "seq": 2,
+          "ward_entry_id": "01WARD-P9-E002",
+          "field": "source_kind",
+          "rule": "enum",
+          "message": "unrecognized source_kind: SYSLOG"
         }
       }
     },

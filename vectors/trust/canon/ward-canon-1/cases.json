@@ -4,7 +4,7 @@
   "source": {
     "repo": "ward-sdk",
     "remote": "github.com/quoxai/ward-sdk",
-    "commit": "79c9578a7e8e7bf47579f2c0a7183685cbed03e7",
+    "commit": "f4c3be90a6911df3e74a4cc489c70ef3cfa4f44e",
     "files": {
       "src/crypto.ts": "4b04ed104e4b3502a14c0dbc1c7d0e1d3ad8c4f5",
       "src/strict-json.ts": "ba2708c47c0a043340ae036ffddca5bbac940d06"

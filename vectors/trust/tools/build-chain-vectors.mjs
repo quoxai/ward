@@ -535,6 +535,41 @@ gen('version_downgrade', 'a v0.1 entry after a v0.2 entry', { entries: build(['0
   es = es.map((e) => { const x = { ...e, chain_id: cid, prev_chain_hash: genesisHash(cid) }; delete x.chain_hash; x.chain_hash = hashOf(x); return x })
   addCase('schema_chain_id_double_colon', GEN, 'chain_id containing the reserved "::" (SPEC 5.2)', { chain_id: cid, entries: es })
 }
+// SPEC Appendix A legacy scoping (finding FND_01M84HWMC22NNQB885BQC3PRAV): a v0.1 entry is NOT
+// SCHEMA_INVALID for a non-NFC (or not well-formed) hash-body string or a chain_id containing "::";
+// it verifies with a warning. The same data declared v0.2 (stored chain_hash kept) is SCHEMA_INVALID.
+const asV02 = (es) => es.map((e) => ({ ...e, ward_version: '0.2' }))
+{
+  const es = build(['0.1', '0.1'], { 2: { source_id: 'cafe\u0301' } })
+  gen('v0_1_nfd_source_id_intact_warning', 'v0.1 entry 2 with a non-NFC source_id (e + U+0301): INTACT with the Appendix A warning', { entries: es })
+  gen('v0_1_nfd_source_id_as_v0_2_schema_invalid', 'the same entries declared v0.2 (stored chain_hash kept): Step 0 rejects the non-NFC source_id', { entries: asV02(es) })
+}
+{
+  const es = build(['0.1'], { 1: { ward_entry_id: 'Zoe\u0308', source_id: 'A\u030angstr\u00f6m' } })
+  gen('v0_1_nfd_two_fields_intact_warnings', 'v0.1 entry with two non-NFC fields: one warning per field, in hash-body field order', { entries: es })
+}
+{
+  const es = build(['0.1'], { 1: { ward_entry_id: '01WARD-P9-\ud800' } })
+  gen('v0_1_lone_surrogate_intact_warning', 'v0.1 entry whose ward_entry_id holds an unpaired surrogate: INTACT with the Appendix A warning (the v0.1 hash encodes it as U+FFFD)', { entries: es })
+}
+{
+  const cid = 'ward:org/acme::legacy'
+  let es = build(['0.1', '0.1'])
+  es = es.reduce((out, e) => {
+    const x = { ...e, chain_id: cid, prev_chain_hash: out.length ? out[out.length - 1].chain_hash : genesisHash(cid) }
+    delete x.chain_hash
+    x.chain_hash = chainHash({ prevChainHash: x.prev_chain_hash, chainId: cid, seq: x.seq, wardEntryId: x.ward_entry_id, timestamp: x.witnessed_at, sourceKind: x.source_kind, sourceId: x.source_id, payloadHash: x.payload_hash })
+    out.push(x)
+    return out
+  }, [])
+  addCase('v0_1_chain_id_double_colon_intact_warning', GEN, 'v0.1 chain whose chain_id contains "::": INTACT with one Appendix A warning per entry', { chain_id: cid, entries: es })
+  addCase('v0_1_chain_id_double_colon_as_v0_2_schema_invalid', GEN, 'the same entries declared v0.2 (stored chain_hash kept): Step 0 rejects the "::" chain_id', { chain_id: cid, entries: asV02(es) })
+}
+{
+  const es = build(['0.1', '0.1'], { 1: { source_id: 'cafe\u0301' } })
+  es[1].source_kind = 'SYSLOG'
+  gen('v0_1_nfd_warning_then_schema_fault', 'v0.1 entry 1 non-NFC (a warning) and entry 2 with a source_kind outside the enum: the hard Step 0 failure wins', { entries: es })
+}
 {
   const es = build(['0.2', '0.2', '0.2'])
   es.splice(1, 1)
@@ -677,7 +712,7 @@ vendored TypeScript reference returned when run, never a hand-written value.
 
 Known ward-sdk behaviour recorded as is (a verifier matching these vectors matches it):
 
-- Step 0 applies the NFC and \`::\` rules to v0.1 entries too, where SPEC Appendix A asks for a warning instead. No vector here exercises that difference; the Go verifier follows ward-sdk so the two cannot disagree on it, and both need the same fix.
+- Step 0 scopes the NFC / well-formed-Unicode rule and the \`::\` prohibition to v0.2 entries (SPEC Appendix A). A v0.1 entry breaking either verifies with a warning per failing field (\`::\` first, then hash-body field order), listed before any walk warning; the \`v0_1_*_intact_warning\` vectors pin the text, and their \`*_as_v0_2_schema_invalid\` twins pin the v0.2 rejection of the same data. Any other Step 0 failure still wins.
 - The v0.1 hash uses the chain_id the walker was given, the v0.2 hash uses the entry's own \`chain_id\`; an entry's \`chain_id\` is never compared with the chain's.
 - \`verifyChain\` takes parsed objects; the strict parse (duplicate member names) happens before it, so a duplicate member is a parse error, not a vector here.
 

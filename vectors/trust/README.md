@@ -245,13 +245,13 @@ node vectors/trust/tools/build-p1-vectors.mjs --check   # exit 1 if any file dif
 ## P9 vectors: ward-canon-1 and WARD chains
 
 Built by `tools/build-chain-vectors.mjs` (deterministic; `--check` exits 1 on drift) from ward-sdk
-`79c9578a7e8e7bf47579f2c0a7183685cbed03e7`, vendored under `tools/chain-src/` like the legacy sources. Every expectation is what the
+`f4c3be90a6911df3e74a4cc489c70ef3cfa4f44e`, vendored under `tools/chain-src/` like the legacy sources. Every expectation is what the
 vendored TypeScript reference returned when run, never a hand-written value.
 
 | Group | File | Vectors |
 |---|---|---|
 | canon/ward-canon-1 | `canon/ward-canon-1/cases.json` | 101 |
-| chain | `chain/cases.json` | 58 |
+| chain | `chain/cases.json` | 65 |
 
 ### canon/ward-canon-1
 
@@ -269,11 +269,11 @@ vendored TypeScript reference returned when run, never a hand-written value.
 - `input`: `{chain_id, entries, tips | null, public_key_pem | null, public_key | null, expected_key_id | null, require_signatures}`.
 - `expected`: the ward-sdk `verifyChain` result as JSON (`status`, `reason`, `details`, and for INTACT the head, counts and `warnings`).
 - Sources: the 9 ward-sdk conformance fixtures (asserted against ward-sdk's own manifest), the two WARD `examples` chains (single-chain asserted equal to its published `verification-result.json`), and generated chains: mixed versions, downgrade, unknown version, schema faults, tips, and each ward-pipe-v0.1 delimiter-injection tuple as the third entry of the captured chain under both versions, plus the A-to-B row rewrite keeping A's stored hash. In both captured pairs tuple B already fails Step 0 (a `|` in `payload_hash`, or a `source_kind` outside the enum), so B and the rewrite are SCHEMA_INVALID under either version, and tuple A under v0.1 is INTACT with the delimiter-injection warning. The collision itself (same v0.1 hash, different v0.2 hash) is pinned at the hash level in `canon/legacy/ward-pipe-v0.1.json`.
-- Results: BROKEN CHAIN_HASH_MISMATCH 3; BROKEN CHAIN_LINK_BROKEN 2; BROKEN DUPLICATE_SOURCE 2; BROKEN GENESIS_MISMATCH 2; BROKEN KEY_ID_MISMATCH 2; BROKEN SCHEMA_INVALID 19; BROKEN SEQ_INVALID 2; BROKEN SIGNATURE_REQUIRED 1; BROKEN TIP_MISMATCH 2; BROKEN TIP_SIGNATURE_INVALID 2; BROKEN VERSION_DOWNGRADE 1; INTACT 19; PARTIAL INCOMPLETE_CHAIN 1.
+- Results: BROKEN CHAIN_HASH_MISMATCH 3; BROKEN CHAIN_LINK_BROKEN 2; BROKEN DUPLICATE_SOURCE 2; BROKEN GENESIS_MISMATCH 2; BROKEN KEY_ID_MISMATCH 2; BROKEN SCHEMA_INVALID 22; BROKEN SEQ_INVALID 2; BROKEN SIGNATURE_REQUIRED 1; BROKEN TIP_MISMATCH 2; BROKEN TIP_SIGNATURE_INVALID 2; BROKEN VERSION_DOWNGRADE 1; INTACT 23; PARTIAL INCOMPLETE_CHAIN 1.
 
 Known ward-sdk behaviour recorded as is (a verifier matching these vectors matches it):
 
-- Step 0 applies the NFC and `::` rules to v0.1 entries too, where SPEC Appendix A asks for a warning instead. No vector here exercises that difference; the Go verifier follows ward-sdk so the two cannot disagree on it, and both need the same fix.
+- Step 0 scopes the NFC / well-formed-Unicode rule and the `::` prohibition to v0.2 entries (SPEC Appendix A). A v0.1 entry breaking either verifies with a warning per failing field (`::` first, then hash-body field order), listed before any walk warning; the `v0_1_*_intact_warning` vectors pin the text, and their `*_as_v0_2_schema_invalid` twins pin the v0.2 rejection of the same data. Any other Step 0 failure still wins.
 - The v0.1 hash uses the chain_id the walker was given, the v0.2 hash uses the entry's own `chain_id`; an entry's `chain_id` is never compared with the chain's.
 - `verifyChain` takes parsed objects; the strict parse (duplicate member names) happens before it, so a duplicate member is a parse error, not a vector here.
 
