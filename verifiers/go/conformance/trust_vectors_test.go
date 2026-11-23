@@ -787,6 +787,10 @@ func TestTrustVectors(t *testing.T) {
 	}
 	sort.Strings(groups)
 	for _, g := range groups {
+		if reason, isSkip := strings.CutPrefix(g, "SKIPPED "); isSkip {
+			t.Logf("SKIP %-80s %d", reason, counts[g])
+			continue
+		}
 		t.Logf("PASS %-80s %d", g, counts[g])
 	}
 }
