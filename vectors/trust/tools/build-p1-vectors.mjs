@@ -940,7 +940,7 @@ Every verifier must pass and fail every vector here identically (draft section 7
 | Language | Implementation | Vectors read from | Run |
 |---|---|---|---|
 | TypeScript | ward-sdk (\`src/jcs.ts\`, \`keyset.ts\`, \`verify-artifact.ts\`, \`cose.ts\`) | copy in \`conformance/fixtures/trust/\` (\`node conformance/sync-trust-vectors.mjs --check\`) | \`npx vitest run conformance/trust-vectors.test.ts\` |
-| Python | quoxproof (\`src/quoxproof/jcs.py\`, \`keyset.py\`, \`verify_artifact.py\`, \`cose.py\`) | copy in \`tests/fixtures/trust/\` (\`python scripts/sync_trust_vectors.py\`) | \`pytest tests/test_trust_vectors.py\` |
+| Python | quoxproof (\`src/quoxproof/jcs.py\`, \`keyset.py\`, \`verify_artifact.py\`, \`cose.py\`, \`wardcanon.py\`, \`chain.py\`) | copy in \`tests/fixtures/trust/\` (\`python scripts/sync_trust_vectors.py\`) | \`pytest tests/test_trust_vectors.py\` |
 | Go | this repo, \`verifiers/go\` (packages \`jcs\`, \`keyset\`, \`verify\`, \`cose\`, \`wardcanon\`, \`chain\`; CLI \`cmd/ward-verify-go\`, \`ward-verify-go chain\` for whole chains), standard library only | in place (\`../../vectors/trust\`) | \`cd verifiers/go && make test\` |
 | Rust | pending (TRUST-LAYER P9) | | |
 
