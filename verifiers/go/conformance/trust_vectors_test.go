@@ -572,6 +572,16 @@ var handlers = []handler{
 	}},
 	{regexp.MustCompile(`^chain/cases\.json$`), func(t *testing.T, rel string) {
 		f := load(t, rel)
+		undecidable := 0
+		for _, v := range objects(t, arr(t, f, "vectors")) {
+			if _, ok := v.Get("nfc_undecidable"); ok {
+				undecidable++
+			}
+		}
+		// The NFC precedence vectors (decided failures dominate, else NFC_UNVERIFIABLE) must be present.
+		if undecidable < 3 {
+			t.Fatalf("chain/cases.json holds %d nfc_undecidable vectors, want at least 3", undecidable)
+		}
 		for _, v := range objects(t, arr(t, f, "vectors")) {
 			v := v
 			t.Run(str(t, v, "name"), func(t *testing.T) {
@@ -601,6 +611,17 @@ var handlers = []handler{
 				entries, _ := jcs.AsArray(get(t, in, "entries"))
 				r := chain.Verify(str(t, in, "chain_id"), entries, opts)
 				exp := obj(t, v, "expected")
+				if _, ok := v.Get("nfc_undecidable"); ok {
+					// Go needs nothing injected: every code point the vector names lies outside
+					// U+0000..U+00FF, which this verifier can never decide. Exact result, no skip.
+					want, _ := jcs.Canonicalize(withoutMessage(obj(t, obj(t, obj(t, v, "nfc_undecidable"), "expected_by_verifier"), "go")))
+					got, _ := jcs.Canonicalize(withoutMessage(r.JSON()))
+					if string(got) != string(want) {
+						t.Fatalf("NFC precedence\n got  %s\n want %s", got, want)
+					}
+					pass("chain nfc-undecidable precedence")
+					return
+				}
 				if r.Status == chain.Unverifiable {
 					// Permitted only where an NFC decision needs Unicode data: the chain
 					// holds a string outside Latin-1 and the reference either accepted it
