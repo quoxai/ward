@@ -1,8 +1,8 @@
 {
-  "note": "Pinned sources for build-chain-vectors.mjs. ward-sdk at the origin/main commit the legacy vectors were captured from: its WARD-CANON-1 canonicalize and chain hashes (src/crypto.ts), its chain walker (src/verify.ts and the modules it imports), its strict JSON parser, and its chain conformance fixtures. Vendored byte for byte under tools/chain-src/ward-sdk/ (MANIFEST.json there).",
+  "note": "Pinned sources for build-chain-vectors.mjs. ward-sdk at the pinned commit (first pinned at origin/main 88b09ec, the commit the legacy vectors were captured from; re-pinned to the TRUST-LAYER ward-sdk commit that makes canonicalize reject non-integers and nesting over 128, finding FND_01M84HWG1A6KESWYMXY2XP0RDM): its WARD-CANON-1 canonicalize and chain hashes (src/crypto.ts), its chain walker (src/verify.ts and the modules it imports), its strict JSON parser, and its chain conformance fixtures. Vendored byte for byte under tools/chain-src/ward-sdk/ (MANIFEST.json there).",
   "ward-sdk": {
     "remote": "github.com/quoxai/ward-sdk",
-    "ref": "88b09ecf762a0c2a4cca487d0bd80efb47071c02",
+    "ref": "79c9578a7e8e7bf47579f2c0a7183685cbed03e7",
     "files": [
       "src/crypto.ts",
       "src/sign.ts",

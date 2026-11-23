@@ -245,7 +245,7 @@ node vectors/trust/tools/build-p1-vectors.mjs --check   # exit 1 if any file dif
 ## P9 vectors: ward-canon-1 and WARD chains
 
 Built by `tools/build-chain-vectors.mjs` (deterministic; `--check` exits 1 on drift) from ward-sdk
-`88b09ecf762a0c2a4cca487d0bd80efb47071c02`, vendored under `tools/chain-src/` like the legacy sources. Every expectation is what the
+`79c9578a7e8e7bf47579f2c0a7183685cbed03e7`, vendored under `tools/chain-src/` like the legacy sources. Every expectation is what the
 vendored TypeScript reference returned when run, never a hand-written value.
 
 | Group | File | Vectors |
@@ -255,10 +255,10 @@ vendored TypeScript reference returned when run, never a hand-written value.
 
 ### canon/ward-canon-1
 
-`{profile, producer, source, notes, input_encoding, result_shape, codes, nfc_tables, vectors: [{name, group, note, input | input_json_text, ward_sdk, expect, divergence?, outside_latin1}]}`
+`{profile, producer, source, notes, input_encoding, result_shape, codes, nfc_tables, vectors: [{name, group, note, input | input_json_text, ward_sdk, expect, outside_latin1}]}`
 
 - `expect` is what a verifier must do: `{output, utf8_hex, sha256}` or `{reject: CODE}`, codes `DUPLICATE_KEY`, `NON_FINITE`, `INTEGER_RANGE`, `NON_INTEGER`, `LONE_SURROGATE`, `NON_NFC`, `DEPTH_EXCEEDED`.
-- `ward_sdk` is what ward-sdk `canonicalize` did. They differ on 3 vectors, each with a `divergence` line: `depth_129`, `num_1_5`, `num_0_1`.
+- `ward_sdk` is what ward-sdk `canonicalize` did; `expect` is the same result with a throw named by its code. The generator refuses to write if the reference accepts a non-integer number (`NON_INTEGER`) or nesting deeper than 128 (`DEPTH_EXCEEDED`), so a reference and a conforming verifier never differ here.
 - The three `hash_body_spec_single_chain_*` vectors hash (sha256) to the published chain_hash of WARD `examples/single-chain` (asserted).
 - `nfc_tables` is for verifiers with no Unicode normaliser (the Go verifier): every code point in U+0000..U+00FF is NFC and no two of them compose (checked pair by pair here), and `latin1_nfd_pairs` (53 pairs) names every (ASCII base, combining mark) pair that composes to a Latin-1 letter. Strings outside that range are marked `outside_latin1`.
 
