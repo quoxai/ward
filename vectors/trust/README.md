@@ -88,14 +88,14 @@ sh vectors/trust/tools/check-all.sh
 ```
 
 From the repo root. It installs `tools/xcheck` with `npm ci` (lockfile pinned) when its modules are
-missing, runs `capture-legacy.mjs --check` and `build-p1-vectors.mjs --check`, then the Go verifier
+missing, runs `capture-legacy.mjs --check`, `build-p1-vectors.mjs --check` and `build-chain-vectors.mjs --check`, then the Go verifier
 tests (`make test` in `verifiers/go`) ONLY if `go` is on PATH. Without Go it prints
 `go: SKIPPED (no toolchain on this host)`, never a silent pass, and the run proves the vector files
 only, not the Go verifier. It exits non-zero if any check that ran failed. Needs node and npm.
 
-Hosts: the Quox dev box has Go at `~/.local/go/bin` (put it on PATH before running); the offload pool
-workers have no Go toolchain, so there the Go line is SKIPPED and the Go tests must be run on the dev
-box. The legacy sources are vendored (below), so no sibling checkouts are needed anywhere.
+Hosts: the Quox dev box has Go at `~/.local/go/bin` (put it on PATH before running); of the offload pool
+workers, w3 has a Go toolchain (`quox offload --go --worker w3`), elsewhere the Go line is SKIPPED. The
+legacy and chain sources are vendored, so no sibling checkouts are needed anywhere.
 
 ## Regenerate / check (legacy)
 
@@ -221,13 +221,13 @@ Every verifier must pass and fail every vector here identically (draft section 7
 |---|---|---|---|
 | TypeScript | ward-sdk (`src/jcs.ts`, `keyset.ts`, `verify-artifact.ts`, `cose.ts`) | copy in `conformance/fixtures/trust/` (`node conformance/sync-trust-vectors.mjs --check`) | `npx vitest run conformance/trust-vectors.test.ts` |
 | Python | quoxproof (`src/quoxproof/jcs.py`, `keyset.py`, `verify_artifact.py`, `cose.py`) | copy in `tests/fixtures/trust/` (`python scripts/sync_trust_vectors.py`) | `pytest tests/test_trust_vectors.py` |
-| Go | this repo, `verifiers/go` (packages `jcs`, `keyset`, `verify`, `cose`; CLI `cmd/ward-verify-go`), standard library only | in place (`../../vectors/trust`) | `cd verifiers/go && make test` |
+| Go | this repo, `verifiers/go` (packages `jcs`, `keyset`, `verify`, `cose`, `wardcanon`, `chain`; CLI `cmd/ward-verify-go`, `ward-verify-go chain` for whole chains), standard library only | in place (`../../vectors/trust`) | `cd verifiers/go && make test` |
 | Rust | pending (TRUST-LAYER P9) | | |
 
 The Go verifier computes plain RFC 8785 only: it does not implement the producer NON_NFC rule (no
 Unicode normalisation in the Go standard library), so for the NON_NFC producer vectors it asserts the
-plain `jcs` expectation. It implements neither legacy profile; for `ward-pipe-v0.1` it checks that the
-recorded hashes are sha256 of the recorded preimages.
+plain `jcs` expectation. It implements `ward-pipe-v0.1` and `ward-canon-1` (P9, below) and recomputes every
+recorded legacy chain hash from its inputs; it does not implement `quox-sortkeys-v1`.
 
 ### Regenerate / check
 
@@ -283,6 +283,13 @@ Known ward-sdk behaviour recorded as is (a verifier matching these vectors match
 |---|---|---|---|---|---|
 | TypeScript (`@quox/ward`) | yes | yes | yes | stub | yes (the reference) |
 | Python (`quoxproof`) | yes | yes | recorded-hash check only | stub | not run against these vectors |
-| Go (`verifiers/go`) | yes (plain JCS; no NFC producer rule) | not yet | recorded-hash check only | not yet | not yet |
+| Go (`verifiers/go`) | yes (plain JCS; no NFC producer rule) | yes, NFC decided only inside U+0000..U+00FF (see below) | yes | not yet | yes (`chain` package, `ward-verify-go chain`) |
 | Rust | pending | pending | pending | pending | pending |
 
+Go and NFC: the Go standard library has no Unicode normalisation, so package `wardcanon` decides NFC
+from `nfc_tables` only. A string inside U+0000..U+00FF is NFC; an ASCII base followed by a mark in
+`latin1_nfd_pairs` is NON_NFC; anything else is `NFC_UNVERIFIABLE`, a refusal, never an accept.
+The Go conformance test asserts that refusal and then SKIPS the vector with that reason (counted in
+its log), so a vector it cannot decide is never reported as a pass. Before skipping an accept vector it still
+asserts the exact bytes with the NFC rule switched off, so key order and escaping are checked there too. A chain whose v0.2 entries hold
+such a string verifies to status `UNVERIFIABLE` (exit 2 in the CLI), not INTACT.

@@ -941,13 +941,13 @@ Every verifier must pass and fail every vector here identically (draft section 7
 |---|---|---|---|
 | TypeScript | ward-sdk (\`src/jcs.ts\`, \`keyset.ts\`, \`verify-artifact.ts\`, \`cose.ts\`) | copy in \`conformance/fixtures/trust/\` (\`node conformance/sync-trust-vectors.mjs --check\`) | \`npx vitest run conformance/trust-vectors.test.ts\` |
 | Python | quoxproof (\`src/quoxproof/jcs.py\`, \`keyset.py\`, \`verify_artifact.py\`, \`cose.py\`) | copy in \`tests/fixtures/trust/\` (\`python scripts/sync_trust_vectors.py\`) | \`pytest tests/test_trust_vectors.py\` |
-| Go | this repo, \`verifiers/go\` (packages \`jcs\`, \`keyset\`, \`verify\`, \`cose\`; CLI \`cmd/ward-verify-go\`), standard library only | in place (\`../../vectors/trust\`) | \`cd verifiers/go && make test\` |
+| Go | this repo, \`verifiers/go\` (packages \`jcs\`, \`keyset\`, \`verify\`, \`cose\`, \`wardcanon\`, \`chain\`; CLI \`cmd/ward-verify-go\`, \`ward-verify-go chain\` for whole chains), standard library only | in place (\`../../vectors/trust\`) | \`cd verifiers/go && make test\` |
 | Rust | pending (TRUST-LAYER P9) | | |
 
 The Go verifier computes plain RFC 8785 only: it does not implement the producer NON_NFC rule (no
 Unicode normalisation in the Go standard library), so for the NON_NFC producer vectors it asserts the
-plain \`jcs\` expectation. It implements neither legacy profile; for \`ward-pipe-v0.1\` it checks that the
-recorded hashes are sha256 of the recorded preimages.
+plain \`jcs\` expectation. It implements \`ward-pipe-v0.1\` and \`ward-canon-1\` (P9, below) and recomputes every
+recorded legacy chain hash from its inputs; it does not implement \`quox-sortkeys-v1\`.
 
 ### Regenerate / check
 

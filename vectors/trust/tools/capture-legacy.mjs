@@ -526,14 +526,14 @@ sh vectors/trust/tools/check-all.sh
 \`\`\`
 
 From the repo root. It installs \`tools/xcheck\` with \`npm ci\` (lockfile pinned) when its modules are
-missing, runs \`capture-legacy.mjs --check\` and \`build-p1-vectors.mjs --check\`, then the Go verifier
+missing, runs \`capture-legacy.mjs --check\`, \`build-p1-vectors.mjs --check\` and \`build-chain-vectors.mjs --check\`, then the Go verifier
 tests (\`make test\` in \`verifiers/go\`) ONLY if \`go\` is on PATH. Without Go it prints
 \`go: SKIPPED (no toolchain on this host)\`, never a silent pass, and the run proves the vector files
 only, not the Go verifier. It exits non-zero if any check that ran failed. Needs node and npm.
 
-Hosts: the Quox dev box has Go at \`~/.local/go/bin\` (put it on PATH before running); the offload pool
-workers have no Go toolchain, so there the Go line is SKIPPED and the Go tests must be run on the dev
-box. The legacy sources are vendored (below), so no sibling checkouts are needed anywhere.
+Hosts: the Quox dev box has Go at \`~/.local/go/bin\` (put it on PATH before running); of the offload pool
+workers, w3 has a Go toolchain (\`quox offload --go --worker w3\`), elsewhere the Go line is SKIPPED. The
+legacy and chain sources are vendored, so no sibling checkouts are needed anywhere.
 
 ## Regenerate / check (legacy)
 

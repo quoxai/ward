@@ -53,7 +53,7 @@ values WARD hashes it never conflicts with JCS. The same depth limit applies.
 |---|---|---|---|---|
 | TypeScript (`@quox/ward`) | yes | yes | yes (existing v0.1 code) | stub |
 | Python (`quoxproof`) | yes | yes | recorded-hash check only | stub |
-| Go (`verifiers/go`) | yes (plain JCS; no NFC producer rule) | not yet | recorded-hash check only | not yet |
+| Go (`verifiers/go`) | yes (plain JCS; no NFC producer rule) | yes (NFC decided only inside U+0000..U+00FF; elsewhere refused as `NFC_UNVERIFIABLE`) | yes | not yet |
 | quox-dashboard collector | yes (TRUST-LAYER P1) | yes (v0.2 writer, off by default) | yes | yes (production code) |
 
 "stub" means the profile is recognised and refused honestly rather than guessed.
