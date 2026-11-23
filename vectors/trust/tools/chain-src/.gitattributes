@@ -1,0 +1,2 @@
+# Vendored ward-sdk files must stay byte-exact (sha256 + git blob id in MANIFEST.json).
+* -text

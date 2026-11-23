@@ -3,7 +3,8 @@
 #   1. installs tools/xcheck with `npm ci` (lockfile pinned) if a pinned module is missing
 #   2. capture-legacy.mjs --check   (legacy vectors, from the vendored sources in tools/legacy-src)
 #   3. build-p1-vectors.mjs --check (canon/jcs, keyset, envelope, with the xcheck cross-checks)
-#   4. Go verifier tests (verifiers/go, make test) ONLY if `go` is on PATH; otherwise prints
+#   4. build-chain-vectors.mjs --check (canon/ward-canon-1 and chain, run through the vendored ward-sdk)
+#   5. Go verifier tests (verifiers/go, make test) ONLY if `go` is on PATH; otherwise prints
 #      "go: SKIPPED (no toolchain on this host)". A skip is never reported as a pass.
 # Exits non-zero if any check that ran failed. Every check runs even after an earlier failure.
 # Usage (from anywhere): sh vectors/trust/tools/check-all.sh
@@ -43,6 +44,13 @@ if node "$TOOLS/build-p1-vectors.mjs" --check; then
   note "p1: PASS"
 else
   note "p1: FAIL"; failed="$failed p1"
+fi
+
+note "== chain: node vectors/trust/tools/build-chain-vectors.mjs --check"
+if node "$TOOLS/build-chain-vectors.mjs" --check; then
+  note "chain: PASS"
+else
+  note "chain: FAIL"; failed="$failed chain"
 fi
 
 if command -v go >/dev/null 2>&1; then
