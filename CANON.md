@@ -68,4 +68,5 @@ or one refuses, never silently differ. The vector generators run only on Unicode
 One precedence for ward-canon-1 and chain results, identical in TypeScript, Python and Go: any decided failure
 (hash link, seq, chain hash, tip signature, or a schema reject not resting on an undecidable NFC answer) gives
 that failure in the usual rule order, else any string whose NFC cannot be decided gives `NFC_UNVERIFIABLE`
-(chain status `UNVERIFIABLE`), else the normal result; the `nfc_undecidable` chain vectors pin it.
+(chain status `UNVERIFIABLE`), else the normal result; the `nfc_undecidable` vectors pin it. One undecidable
+code point makes the whole string undecidable.

@@ -26,10 +26,12 @@
 //     so a string made only of them is NFC;
 //   - Latin1NFDPairs lists every (ASCII base, combining mark) pair that
 //     composes to a Latin-1 letter, so a string holding such a base
-//     immediately followed by that mark is NOT NFC.
+//     immediately followed by that mark, and no other code point outside
+//     U+0000..U+00FF, is NOT NFC.
 //
-// Every other string is undecidable here and is refused with
-// NFC_UNVERIFIABLE: a refusal, never an accept. A definite failure anywhere
+// Every other string is undecidable here (one undecidable code point makes
+// the whole string undecidable) and is refused with NFC_UNVERIFIABLE: a
+// refusal, never an accept. A definite failure anywhere
 // in a value (NON_NFC, NON_INTEGER, ...) is reported in preference to an
 // undecidable string.
 //
@@ -125,18 +127,29 @@ var composes = func() map[[2]uint16]bool {
 
 // CheckNFC decides whether s is NFC, as far as the tables allow (see the
 // package comment). s must be well-formed (no unpaired surrogate).
+//
+// A code point is decidable here when it is in U+0000..U+00FF, or is the mark
+// of a Latin1NFDPairs entry right after its base. One undecidable code point
+// makes the whole string Unknown, even when a pair elsewhere in it looks
+// non-NFC: NFC status can depend on neighbouring characters (canonical
+// reordering, composition with a following mark), and Python and TypeScript
+// decide the same way (CANON.md section 4).
 func CheckNFC(s jcs.String) NFC {
-	out := IsNFC
+	pair := false
 	for i, c := range s {
 		if c <= 0xff {
 			continue
 		}
 		if i > 0 && composes[[2]uint16{s[i-1], c}] {
-			return NotNFC
+			pair = true
+			continue
 		}
-		out = Unknown
+		return Unknown
 	}
-	return out
+	if pair {
+		return NotNFC
+	}
+	return IsNFC
 }
 
 func wellFormed(s jcs.String) bool {
