@@ -53,6 +53,12 @@ function assert(cond, msg) {
   if (!cond) { console.error(`CROSS-CHECK FAILED: ${msg}`); process.exit(1) }
 }
 
+// NFC expectations come from String.prototype.normalize, so they are pinned to one Unicode
+// version (TRUST-LAYER-P9; ward-sdk src/nfc.ts NFC_TESTED_UNICODE, quoxproof.nfc pins Python's
+// unicodedata the same way). A host on any other version refuses to generate or check.
+const NFC_UNICODE = '17.0'
+assert(process.versions.unicode === NFC_UNICODE, `NFC expectations are generated on Unicode ${NFC_UNICODE}; this Node reports ${process.versions.unicode}`)
+
 // ---------------------------------------------------------------------------
 // Reference JCS (RFC 8785) with the P1 producer rules (draft section 1)
 // ---------------------------------------------------------------------------
