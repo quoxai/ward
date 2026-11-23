@@ -234,6 +234,7 @@ function codeOfThrow(msg, input) {
   if (/outside the WARD-CANON-1 range/.test(msg)) return 'INTEGER_RANGE'
   if (/NON_INTEGER/.test(msg)) return 'NON_INTEGER'
   if (/DEPTH_EXCEEDED/.test(msg)) return 'DEPTH_EXCEEDED'
+  if (/NFC_UNVERIFIABLE/.test(msg)) return 'NFC_UNVERIFIABLE'
   if (/not well-formed Unicode in NFC/.test(msg)) return anyString(input, hasLone) ? 'LONE_SURROGATE' : 'NON_NFC'
   fail(`unclassified ward-sdk throw: ${msg}`)
 }
@@ -292,6 +293,7 @@ const CANON = [
   ['str_cjk', 'string', '\u65e5\u672c', 'NFC, outside Latin-1'],
   ['str_emoji', 'string', '\u{1F600}', 'NFC, supplementary plane'],
   ['str_hangul_jamo_nfd', 'string', '\u1100\u1161', 'NFD Hangul (composes to U+AC00)'],
+  ['str_nfd_pair_with_undecidable', 'string', 'cafe\u0301-\u0436', 'NFD pair (e + U+0301) beside U+0436: NON_NFC with full data; one undecidable code point makes the whole string undecidable (nfc_undecidable)'],
   ['str_lone_high', 'string', u16('\ud800'), 'unpaired surrogate'],
   ['str_lone_low_in_key', 'string', { [String.fromCharCode(0xdc00)]: 1 }, 'unpaired surrogate member name'],
 ]
@@ -335,6 +337,33 @@ const canonVectors = CANON.map(([name, group, tagged, note]) => {
   v.outside_latin1 = nonLatin1
   return v
 })
+
+// One undecidable code point makes the whole string undecidable (CANON.md section 4): NFC status can
+// depend on neighbouring characters (reordering, composition with a following mark), so a non-NFC
+// Latin-1 pair inside such a string decides nothing. Modelled like the chain nfc_undecidable vectors.
+const UNDECIDABLE_CP = 0x0436
+const NFC_MODEL = {
+  typescript: 'setUnassignedPredicateForTests((cp) => code_points.includes(cp)) from src/nfc.ts',
+  python: 'quoxproof.nfc.is_unassigned replaced by (c) => c in code_points (monkeypatch)',
+  go: 'nothing injected: wardcanon decides only strings whose every code point is Latin-1 or a latin1_nfd_pairs mark right after its base',
+}
+for (const v of canonVectors) {
+  if (v.name !== 'str_nfd_pair_with_undecidable') continue
+  assert(v.expect.reject === 'NON_NFC', `${v.name}: full data must say NON_NFC`)
+  setUnassignedPredicateForTests((cp) => cp === UNDECIDABLE_CP)
+  let r
+  try { r = runTs(() => canonicalize(untag(v.input))) } finally { setUnassignedPredicateForTests(undefined) }
+  assert(r.throws, `${v.name}: TS accepted with the code point undecidable`)
+  const exp = { reject: codeOfThrow(r.throws, untag(v.input)) }
+  assert(exp.reject === 'NFC_UNVERIFIABLE', `${v.name}: TS says ${exp.reject} with the code point undecidable`)
+  v.nfc_undecidable = {
+    code_points: [UNDECIDABLE_CP],
+    note: 'Treat these code points as unassigned in the local Unicode data (NFC undecidable), as each verifier models it in `model`; the result must then equal `expected_by_verifier` for that verifier. `expect` is the full-data result.',
+    model: NFC_MODEL,
+    expected_by_verifier: { typescript: exp, python: exp, go: exp },
+  }
+}
+assert(canonVectors.some((v) => v.nfc_undecidable), 'no canon nfc_undecidable vector')
 
 const CODES = ['DUPLICATE_KEY', 'NON_FINITE', 'INTEGER_RANGE', 'NON_INTEGER', 'LONE_SURROGATE', 'NON_NFC', 'DEPTH_EXCEEDED']
 const canonFile = {
@@ -686,11 +715,7 @@ for (const pair of pipe.delimiter_injection) {
     }
     return out
   }
-  const MODEL = {
-    typescript: 'setUnassignedPredicateForTests((cp) => code_points.includes(cp)) from src/nfc.ts',
-    python: 'quoxproof.nfc.is_unassigned replaced by (c) => c in code_points (monkeypatch)',
-    go: 'nothing injected: wardcanon.CheckNFC cannot decide any code point above U+00FF outside latin1_nfd_pairs',
-  }
+  const MODEL = NFC_MODEL
   const undecidable = (name, description, entries, want) => {
     setUnassignedPredicateForTests((cp) => cp === ZHE)
     let r
@@ -733,6 +758,17 @@ for (const pair of pipe.delimiter_injection) {
     undecidable('nfc_undecidable_at_head_earlier_broken_link', 'the head (seq 3) holds an NFC-undecidable source_id and seq 2 links to the wrong predecessor: the earlier decided CHAIN_LINK_BROKEN wins', es,
       { status: 'BROKEN', reason: 'CHAIN_LINK_BROKEN', seq: 2, full: 'BROKEN' })
   }
+  {
+    // A non-NFC Latin-1 pair beside an undecidable code point: the whole string is undecidable.
+    const hashNoNfc = (e) => chainHashV2({ wardVersion: e.ward_version, wardEntryId: e.ward_entry_id, chainId: e.chain_id, seq: e.seq, witnessedAt: e.witnessed_at, sourceKind: e.source_kind, sourceId: e.source_id, payloadHash: e.payload_hash, prevChainHash: e.prev_chain_hash, issuerId: e.issuer_id }, { checkNfc: false })
+    const es = build(['0.2', '0.2', '0.2'])
+    es[1].source_id = `cafe\u0301-${String.fromCodePoint(ZHE)}`
+    es[1].chain_hash = hashNoNfc(es[1])
+    es[2].prev_chain_hash = es[1].chain_hash
+    es[2].chain_hash = hashOf(es[2])
+    undecidable('nfc_undecidable_nfd_pair_otherwise_intact', 'v0.2 entry 2 source_id holds a non-NFC Latin-1 pair (e + U+0301) AND an undecidable code point, hashes consistent: the whole string is undecidable, so UNVERIFIABLE NFC_UNVERIFIABLE (SCHEMA_INVALID nfc-well-formed with full data)', es,
+      { status: 'UNVERIFIABLE', reason: 'NFC_UNVERIFIABLE', seq: 2, full: 'BROKEN' })
+  }
 }
 
 const chainFile = {
@@ -749,7 +785,8 @@ const chainFile = {
 // ---------------------------------------------------------------------------
 const GO_NOTE = `Go and NFC: the Go standard library has no Unicode normalisation, so package \`wardcanon\` decides NFC
 from \`nfc_tables\` only. A string inside U+0000..U+00FF is NFC; an ASCII base followed by a mark in
-\`latin1_nfd_pairs\` is NON_NFC; anything else is \`NFC_UNVERIFIABLE\`, a refusal, never an accept.
+\`latin1_nfd_pairs\` is NON_NFC only when every other code point of the string is decidable too; one undecidable
+code point makes the whole string \`NFC_UNVERIFIABLE\`, a refusal, never an accept.
 The Go conformance test asserts that refusal and then SKIPS the vector with that reason (counted in
 its log), so a vector it cannot decide is never reported as a pass. Before skipping an accept vector it still
 asserts the exact bytes with the NFC rule switched off, so key order and escaping are checked there too. A chain whose v0.2 entries hold

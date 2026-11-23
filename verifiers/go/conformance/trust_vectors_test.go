@@ -545,6 +545,15 @@ var handlers = []handler{
 				}
 				exp := obj(t, v, "expect")
 				want := expectedJcs(t, exp)
+				if _, ok := v.Get("nfc_undecidable"); ok {
+					// One undecidable code point makes the whole string undecidable; Go needs
+					// nothing injected. Exact result, no skip.
+					if wantGo := expectedJcs(t, obj(t, obj(t, obj(t, v, "nfc_undecidable"), "expected_by_verifier"), "go")); got != wantGo {
+						t.Fatalf("NFC precedence: got %+v want %+v", got, wantGo)
+					}
+					pass("canon/ward-canon-1 nfc-undecidable")
+					return
+				}
 				if got == want {
 					if want.Reject == "" && sha256hex(got.Output) != str(t, exp, "sha256") {
 						t.Fatal("sha256 differs")
