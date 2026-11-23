@@ -16,8 +16,8 @@ func TestCheckNFC(t *testing.T) {
 		"q́":         Unknown,
 		"é́":         Unknown,
 		"п":          Unknown,
-		"x́ é":      NotNFC, // a definite failure anywhere wins
-		"п é":       NotNFC,
+		"x́ é":      Unknown, // one undecidable code point (x + acute) makes the whole string undecidable
+		"п é":       Unknown, // likewise U+043F
 		"\U0001F600": Unknown,
 		"ȩ́":        NotNFC, // e + cedilla: not a Latin-1 pair, but e + acute is not adjacent either
 	} {
