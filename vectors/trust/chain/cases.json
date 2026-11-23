@@ -4,10 +4,10 @@
   "source": {
     "repo": "ward-sdk",
     "remote": "github.com/quoxai/ward-sdk",
-    "commit": "f4c3be90a6911df3e74a4cc489c70ef3cfa4f44e",
+    "commit": "1a54e28d54d9641ab960a0d9f2d6ede4ac8426fa",
     "files": {
       "src/verify.ts": "b6f3665d2e00049db0eba14fa942fa12ed853f56",
-      "src/crypto.ts": "4b04ed104e4b3502a14c0dbc1c7d0e1d3ad8c4f5",
+      "src/crypto.ts": "33e58a4686166d5ed56537f80bc8faf45641e12e",
       "src/sign.ts": "d7e276675c19f786baa635eb31995f156e6f6db8",
       "src/types.ts": "bb5af1b2ceeb2e96a5721d6bac3aafcc7ae7158b"
     }

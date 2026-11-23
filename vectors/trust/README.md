@@ -245,7 +245,7 @@ node vectors/trust/tools/build-p1-vectors.mjs --check   # exit 1 if any file dif
 ## P9 vectors: ward-canon-1 and WARD chains
 
 Built by `tools/build-chain-vectors.mjs` (deterministic; `--check` exits 1 on drift) from ward-sdk
-`f4c3be90a6911df3e74a4cc489c70ef3cfa4f44e`, vendored under `tools/chain-src/` like the legacy sources. Every expectation is what the
+`1a54e28d54d9641ab960a0d9f2d6ede4ac8426fa`, vendored under `tools/chain-src/` like the legacy sources. Every expectation is what the
 vendored TypeScript reference returned when run, never a hand-written value.
 
 | Group | File | Vectors |
