@@ -64,3 +64,8 @@ TypeScript and Python decide NFC whenever every code point is assigned in their 
 refuse a string holding a locally unassigned code point (General_Category Cn, noncharacters excepted) as
 `NFC_UNVERIFIABLE`, verifier and writer alike. Go decides only inside U+0000..U+00FF. Two verifiers agree
 or one refuses, never silently differ. The vector generators run only on Unicode 17.0, for reproducibility.
+
+One precedence for ward-canon-1 and chain results, identical in TypeScript, Python and Go: any decided failure
+(hash link, seq, chain hash, tip signature, or a schema reject not resting on an undecidable NFC answer) gives
+that failure in the usual rule order, else any string whose NFC cannot be decided gives `NFC_UNVERIFIABLE`
+(chain status `UNVERIFIABLE`), else the normal result; the `nfc_undecidable` chain vectors pin it.

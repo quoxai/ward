@@ -142,6 +142,10 @@ Results: `VALID`, `INTEGRITY_ONLY`. Notes and warnings: `SIGNED_BEFORE_REVOCATIO
 `COSE_MALFORMED`, `COSE_HEADER_INVALID`, `DEPTH_EXCEEDED`. A verifier MUST NOT invent other codes for these
 cases; new cases get new codes in this document and new vectors in the same change.
 
+When a canonical form or WARD chain holds a string whose NFC the verifier cannot decide, a decided failure
+anywhere still wins (its own code or BROKEN reason, in the usual rule order) and only otherwise is the result
+`NFC_UNVERIFIABLE` (chain status `UNVERIFIABLE`), the same precedence in every verifier (CANON.md section 4).
+
 ## 8. Conformance
 
 `vectors/trust/` holds: `canon/jcs` (81), `keyset` (63), `envelope` (21), plus frozen `canon/legacy` cases

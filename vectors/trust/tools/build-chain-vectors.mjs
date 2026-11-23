@@ -148,6 +148,7 @@ for (const path of SRC.files.filter((p) => p.startsWith('src/'))) {
 const imp = (name) => import(pathToFileURL(join(TMP, name)).href)
 const { canonicalize, chainHash, chainHashV2, genesisHash } = await imp('crypto.js')
 const { verifyChain } = await imp('verify.js')
+const { setUnassignedPredicateForTests } = await imp('nfc.js')
 const { parseStrictJson } = await imp('strict-json.js')
 const SOURCE_FILES = Object.fromEntries(SRC.files.map((p) => [p, blobOf(p)]))
 const sourceInfo = (paths) => ({ repo: REPO, remote: SRC.remote, commit: SRC.ref, files: Object.fromEntries(paths.map((p) => [p, SOURCE_FILES[p]])) })
@@ -397,6 +398,7 @@ function addCase(name, source, description, input, extra = {}) {
       require_signatures: !!input.require_signatures,
     },
     expected: res,
+    ...(extra.fields || {}),
   })
 }
 
@@ -663,6 +665,76 @@ for (const pair of pipe.delimiter_injection) {
   gen('tip_expected_key_id_mismatch', 'expected_key_id bound out of band differs from the tip key_id', { entries: es, tips: [signed(3)], public_key_pem: k.pem, expected_key_id: 'ed25519:sha256:0000000000000000' })
 }
 
+// NFC precedence, identical in every verifier (TRUST-LAYER-P9, CANON.md section 4):
+//   1. any decided failure (link, seq, chain hash, tip, a schema reject not resting on an undecided
+//      NFC answer) gives that BROKEN reason, in the usual rule order;
+//   2. else any hash-body string whose NFC cannot be decided gives UNVERIFIABLE NFC_UNVERIFIABLE;
+//   3. else the normal verdict.
+// Generation runs on a Unicode where everything is decidable, so undecidability is modelled: the
+// vector names code points (outside U+0000..U+00FF, assigned in every Unicode a verifier runs on) to
+// treat as locally unassigned. TypeScript and Python inject that through their test hooks; Go needs
+// nothing, since it cannot decide any code point above U+00FF. The expectation is computed here by
+// running the vendored verifyChain with the hook set, and is the same for every verifier.
+{
+  const ZHE = 0x0436 // CYRILLIC SMALL LETTER ZHE, assigned since Unicode 1.1
+  const sid = (seq) => `aee-p9-${seq}-${String.fromCodePoint(ZHE)}`
+  const stripVolatile = (r) => {
+    const out = clone(r)
+    if (out.details) {
+      delete out.details.message
+      delete out.details.unicode_version
+    }
+    return out
+  }
+  const MODEL = {
+    typescript: 'setUnassignedPredicateForTests((cp) => code_points.includes(cp)) from src/nfc.ts',
+    python: 'quoxproof.nfc.is_unassigned replaced by (c) => c in code_points (monkeypatch)',
+    go: 'nothing injected: wardcanon.CheckNFC cannot decide any code point above U+00FF outside latin1_nfd_pairs',
+  }
+  const undecidable = (name, description, entries, want) => {
+    setUnassignedPredicateForTests((cp) => cp === ZHE)
+    let r
+    try {
+      r = JSON.parse(JSON.stringify(verifyChain(CID, entries, {})))
+    } finally {
+      setUnassignedPredicateForTests(undefined)
+    }
+    const full = JSON.parse(JSON.stringify(verifyChain(CID, entries, {})))
+    assert(r.status === want.status && r.reason === want.reason, `${name}: with the string undecided TS says ${r.status} ${r.reason}, the precedence says ${want.status} ${want.reason}`)
+    if (want.seq !== undefined) assert(r.details.seq === want.seq, `${name}: details.seq ${r.details.seq}, want ${want.seq}`)
+    assert(full.status === want.full, `${name}: with full Unicode data TS says ${full.status}, want ${want.full}`)
+    if (r.status === 'BROKEN') assert(JSON.stringify(r) === JSON.stringify(full), `${name}: a decided failure must not depend on the undecided string`)
+    const exp = stripVolatile(r)
+    addCase(name, GEN, description, { chain_id: CID, entries }, { fields: { nfc_undecidable: {
+      code_points: [ZHE],
+      note: 'Treat these code points as unassigned in the local Unicode data (NFC undecidable), as each verifier models it in `model`; the result must then equal `expected_by_verifier` for that verifier (details compared without message and unicode_version). `expected` is the result with full Unicode data.',
+      model: MODEL,
+      expected_by_verifier: { typescript: exp, python: exp, go: exp },
+    } } })
+  }
+  {
+    const es = build(['0.2', '0.2', '0.2'], { 1: { source_id: sid(1) } })
+    es[2].prev_chain_hash = es[0].chain_hash
+    es[2].chain_hash = hashOf(es[2])
+    undecidable('nfc_undecidable_then_broken_link', 'v0.2 entry 1 holds an NFC-undecidable source_id and entry 3 links to the wrong predecessor: the decided CHAIN_LINK_BROKEN wins', es,
+      { status: 'BROKEN', reason: 'CHAIN_LINK_BROKEN', seq: 3, full: 'BROKEN' })
+  }
+  {
+    const es = build(['0.2', '0.2', '0.2'], { 2: { source_id: sid(2) } })
+    undecidable('nfc_undecidable_otherwise_intact', 'v0.2 entry 2 holds an NFC-undecidable source_id and nothing else fails: UNVERIFIABLE NFC_UNVERIFIABLE (INTACT with full data)', es,
+      { status: 'UNVERIFIABLE', reason: 'NFC_UNVERIFIABLE', seq: 2, full: 'INTACT' })
+  }
+  {
+    const es = build(['0.2', '0.2', '0.2'], { 3: { source_id: sid(3) } })
+    es[1].prev_chain_hash = es[0].payload_hash
+    es[1].chain_hash = hashOf(es[1])
+    es[2].prev_chain_hash = es[1].chain_hash
+    es[2].chain_hash = hashOf(es[2])
+    undecidable('nfc_undecidable_at_head_earlier_broken_link', 'the head (seq 3) holds an NFC-undecidable source_id and seq 2 links to the wrong predecessor: the earlier decided CHAIN_LINK_BROKEN wins', es,
+      { status: 'BROKEN', reason: 'CHAIN_LINK_BROKEN', seq: 2, full: 'BROKEN' })
+  }
+}
+
 const chainFile = {
   profile_dispatch: 'per entry on ward_version: "0.1" is ward-pipe-v0.1 (SPEC Appendix A), "0.2" is the ward-canon-1 hash body (SPEC 4.4)',
   producer: 'ward-sdk src/verify.ts verifyChain',
@@ -681,7 +753,8 @@ from \`nfc_tables\` only. A string inside U+0000..U+00FF is NFC; an ASCII base f
 The Go conformance test asserts that refusal and then SKIPS the vector with that reason (counted in
 its log), so a vector it cannot decide is never reported as a pass. Before skipping an accept vector it still
 asserts the exact bytes with the NFC rule switched off, so key order and escaping are checked there too. A chain whose v0.2 entries hold
-such a string verifies to status \`UNVERIFIABLE\` (exit 2 in the CLI), not INTACT.
+such a string verifies to status \`UNVERIFIABLE\` (exit 2 in the CLI), not INTACT, unless a decided failure exists, which
+is reported as BROKEN in its place (the precedence below, the same in every verifier).
 `
 const P9_MARKER = '<!-- P9 vectors: everything below this line is GENERATED by tools/build-chain-vectors.mjs -->'
 const tally = (vs, f) => vs.reduce((m, v) => { const k = f(v); m[k] = (m[k] || 0) + 1; return m }, {})
@@ -715,6 +788,7 @@ vendored TypeScript reference returned when run, never a hand-written value.
 - \`input\`: \`{chain_id, entries, tips | null, public_key_pem | null, public_key | null, expected_key_id | null, require_signatures}\`.
 - \`expected\`: the ward-sdk \`verifyChain\` result as JSON (\`status\`, \`reason\`, \`details\`, and for INTACT the head, counts and \`warnings\`).
 - Sources: the ${sdkManifest.fixtures.length} ward-sdk conformance fixtures (asserted against ward-sdk's own manifest), the two WARD \`examples\` chains (single-chain asserted equal to its published \`verification-result.json\`), and generated chains: mixed versions, downgrade, unknown version, schema faults, tips, and each ward-pipe-v0.1 delimiter-injection tuple as the third entry of the captured chain under both versions, plus the A-to-B row rewrite keeping A's stored hash. In both captured pairs tuple B already fails Step 0 (a \`|\` in \`payload_hash\`, or a \`source_kind\` outside the enum), so B and the rewrite are SCHEMA_INVALID under either version, and tuple A under v0.1 is INTACT with the delimiter-injection warning. The collision itself (same v0.1 hash, different v0.2 hash) is pinned at the hash level in \`canon/legacy/ward-pipe-v0.1.json\`.
+- NFC precedence, identical in TypeScript, Python and Go: any decided failure (link, seq, chain hash, tip, a schema reject not resting on an undecided NFC answer) is BROKEN with that reason in the usual rule order; else any hash-body string whose NFC cannot be decided gives \`UNVERIFIABLE\` \`NFC_UNVERIFIABLE\`; else the normal verdict. The vectors carrying \`nfc_undecidable\` pin it: \`code_points\` are to be treated as locally unassigned (TypeScript and Python inject that through their test hooks; Go cannot decide them anyway), and the result must equal \`expected_by_verifier\` for that verifier, details compared without \`message\` and \`unicode_version\`. \`expected\` stays the full-data result.
 - Results: ${Object.entries(statusTally).sort().map(([k, n]) => `${k} ${n}`).join('; ')}.
 
 Known ward-sdk behaviour recorded as is (a verifier matching these vectors matches it):
