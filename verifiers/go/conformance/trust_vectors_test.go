@@ -10,9 +10,11 @@ package conformance
 import (
 	"crypto/ed25519"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/pem"
 	"io/fs"
 	"math"
 	"os"
@@ -23,10 +25,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/quoxai/ward/verifiers/go/chain"
 	"github.com/quoxai/ward/verifiers/go/cose"
 	"github.com/quoxai/ward/verifiers/go/jcs"
 	"github.com/quoxai/ward/verifiers/go/keyset"
 	"github.com/quoxai/ward/verifiers/go/verify"
+	"github.com/quoxai/ward/verifiers/go/wardcanon"
 )
 
 // vectorsDir is <module root>/../../vectors/trust, found by walking up to go.mod.
@@ -355,6 +359,49 @@ var counts = map[string]int{}
 
 func pass(group string) { counts[group]++ }
 
+// skip records a vector this module cannot decide (with the stated reason) and
+// skips it visibly; it is never counted as a pass.
+func skip(t *testing.T, reason string) {
+	t.Helper()
+	counts["SKIPPED "+reason]++
+	t.Skip(reason)
+}
+
+// pipeFields reads a ward-pipe-v0.1 input tuple ({prevChainHash, chainId, seq,
+// wardEntryId, timestamp, sourceKind, sourceId, payloadHash}).
+func pipeFields(t *testing.T, o *jcs.Object, version, issuer string) chain.Fields {
+	t.Helper()
+	return chain.Fields{
+		WardVersion: version, WardEntryID: str(t, o, "wardEntryId"), ChainID: str(t, o, "chainId"),
+		Seq: int64(get(t, o, "seq").(float64)), WitnessedAt: str(t, o, "timestamp"), SourceKind: str(t, o, "sourceKind"),
+		SourceID: str(t, o, "sourceId"), PayloadHash: str(t, o, "payloadHash"), PrevChainHash: str(t, o, "prevChainHash"), IssuerID: issuer,
+	}
+}
+
+// withoutMessage drops details.message (free text; status, reason and every
+// other detail member are compared exactly).
+func withoutMessage(r *jcs.Object) *jcs.Object {
+	out := &jcs.Object{}
+	for _, m := range r.Members {
+		if name, _ := m.Key.GoString(); name == "details" {
+			if d, ok := jcs.AsObject(m.Value); ok {
+				m = jcs.Member{Key: m.Key, Value: d.Without("message")}
+			}
+		}
+		out.Members = append(out.Members, m)
+	}
+	return out
+}
+
+func nonLatin1(s string) bool {
+	for _, r := range s {
+		if r > 0xff {
+			return true
+		}
+	}
+	return false
+}
+
 type handler struct {
 	re  *regexp.Regexp
 	run func(t *testing.T, rel string)
@@ -397,26 +444,184 @@ var handlers = []handler{
 		}
 	}},
 	{regexp.MustCompile(`^canon/legacy/ward-pipe-v0\.1\.json$`), func(t *testing.T, rel string) {
-		// The Go module does not produce ward-pipe-v0.1 chain hashes; it checks that the
-		// recorded hashes are sha256 of the recorded preimages (as the Python port does).
+		// Every recorded hash is recomputed from its inputs: genesis (SPEC 4.3), the
+		// ward-pipe-v0.1 pipe chain hash (SPEC Appendix A), payload canonicals under
+		// ward-canon-1, and both sides of each delimiter-injection pair under v0.1
+		// (must collide) and the v0.2 hash body (must match the recorded ward-sdk
+		// chainHashV2 values and differ).
 		f := load(t, rel)
+		// pass only counts a vector when nothing has failed so far in this file.
+		passIf := func(group string) {
+			if !t.Failed() {
+				pass(group)
+			}
+		}
 		for _, g := range objects(t, arr(t, f, "genesis")) {
 			if sha256hex(str(t, g, "preimage")) != str(t, g, "genesis_hash") {
+				t.Errorf("genesis preimage %s", str(t, g, "chain_id"))
+			}
+			if chain.GenesisHash(str(t, g, "chain_id")) != str(t, g, "genesis_hash") {
 				t.Errorf("genesis %s", str(t, g, "chain_id"))
 			}
+			passIf("canon/legacy ward-pipe-v0.1 genesis")
 		}
 		for _, p := range objects(t, arr(t, f, "payloads")) {
 			if sha256hex(str(t, p, "canonical")) != str(t, p, "payload_hash") {
 				t.Errorf("payload %s", str(t, p, "name"))
 			}
+			// The captured payloads hold only ASCII strings, nulls and objects, where
+			// crypto.js canonicalize and ward-canon-1 agree byte for byte.
+			b, err := wardcanon.Canonicalize(get(t, p, "input"))
+			if err != nil || string(b) != str(t, p, "canonical") {
+				t.Errorf("payload %s: ward-canon-1 gives %q (%v)", str(t, p, "name"), b, err)
+			}
+			passIf("canon/legacy ward-pipe-v0.1 payload (ward-canon-1 agrees)")
 		}
 		entries := append(arr(t, obj(t, f, "chain"), "entries"), arr(t, f, "entries")...)
 		for _, e := range objects(t, entries) {
 			if sha256hex(str(t, e, "preimage")) != str(t, e, "chain_hash") {
-				t.Errorf("chain entry %s", str(t, e, "name"))
+				t.Errorf("chain entry preimage %s", str(t, e, "name"))
 			}
+			if got := chain.HashV01(pipeFields(t, obj(t, e, "input"), "0.1", "")); got != str(t, e, "chain_hash") {
+				t.Errorf("chain entry %s: v0.1 hash %s", str(t, e, "name"), got)
+			}
+			passIf("canon/legacy ward-pipe-v0.1 chain hash")
 		}
-		pass("canon/legacy ward-pipe-v0.1 (preimage hashes only)")
+		for _, d := range objects(t, arr(t, f, "delimiter_injection")) {
+			name := str(t, d, "name")
+			v01, v02 := obj(t, d, "v0_1"), obj(t, d, "v0_2_ward_canon_1")
+			issuer := str(t, obj(t, v02, "extra_fields"), "issuer_id")
+			ta, tb := obj(t, d, "tuple_a"), obj(t, d, "tuple_b")
+			ha, hb := chain.HashV01(pipeFields(t, ta, "0.1", "")), chain.HashV01(pipeFields(t, tb, "0.1", ""))
+			if ha != str(t, v01, "chain_hash_a") || hb != str(t, v01, "chain_hash_b") || ha != hb {
+				t.Errorf("%s: v0.1 hashes %s %s do not collide as recorded", name, ha, hb)
+			}
+			a2, errA := chain.HashV02(pipeFields(t, ta, "0.2", issuer))
+			b2, errB := chain.HashV02(pipeFields(t, tb, "0.2", issuer))
+			if errA != nil || errB != nil || a2 != str(t, v02, "chain_hash_a") || b2 != str(t, v02, "chain_hash_b") || a2 == b2 {
+				t.Errorf("%s: v0.2 hashes %s %s (%v %v) not as recorded", name, a2, b2, errA, errB)
+			}
+			passIf("canon/legacy ward-pipe-v0.1 delimiter-injection pair (v0.1 collides, v0.2 differs)")
+		}
+	}},
+	{regexp.MustCompile(`^canon/ward-canon-1/cases\.json$`), func(t *testing.T, rel string) {
+		f := load(t, rel)
+		if p := str(t, f, "profile"); p != "ward-canon-1" {
+			t.Fatalf("profile %q", p)
+		}
+		// The Go NFC table must be exactly the one derived from String.prototype.normalize.
+		tables := obj(t, f, "nfc_tables")
+		if r := arr(t, tables, "nfc_safe_range"); len(r) != 2 || r[0].(float64) != 0 || r[1].(float64) != 255 {
+			t.Fatalf("nfc_safe_range moved: %v", r)
+		}
+		var want [][3]rune
+		for _, p := range arr(t, tables, "latin1_nfd_pairs") {
+			a, _ := jcs.AsArray(p)
+			want = append(want, [3]rune{rune(a[0].(float64)), rune(a[1].(float64)), rune(a[2].(float64))})
+		}
+		if !reflect.DeepEqual(want, wardcanon.Latin1NFDPairs) {
+			t.Fatalf("wardcanon.Latin1NFDPairs differs from nfc_tables.latin1_nfd_pairs")
+		}
+		for _, v := range objects(t, arr(t, f, "vectors")) {
+			v := v
+			t.Run(str(t, v, "name"), func(t *testing.T) {
+				var value jcs.Value
+				var got jcsResult
+				if text, ok := v.Get("input_json_text"); ok {
+					var err error
+					if value, err = jcs.Parse(text.(jcs.String)); err != nil {
+						got = jcsResult{Reject: err.(*jcs.Error).Code}
+					}
+				} else {
+					value = untag(t, get(t, v, "input"))
+				}
+				if got.Reject == "" {
+					b, err := wardcanon.Canonicalize(value)
+					if err != nil {
+						got = jcsResult{Reject: err.(*wardcanon.Error).Code}
+					} else {
+						got = jcsResult{Output: string(b), UTF8Hex: hex.EncodeToString(b)}
+					}
+				}
+				exp := obj(t, v, "expect")
+				want := expectedJcs(t, exp)
+				if got == want {
+					if want.Reject == "" && sha256hex(got.Output) != str(t, exp, "sha256") {
+						t.Fatal("sha256 differs")
+					}
+					pass("canon/ward-canon-1")
+					return
+				}
+				// The one permitted difference: an NFC decision outside U+0000..U+00FF,
+				// which needs Unicode data this module does not have. It must refuse
+				// (never accept), the expectation must be an accept or NON_NFC, and for
+				// an accept the bytes with the NFC rule skipped must still be exact.
+				outside, _ := get(t, v, "outside_latin1").(bool)
+				if got.Reject != wardcanon.NFCUnverifiable || !outside || (want.Reject != "" && want.Reject != wardcanon.NonNFC) {
+					t.Fatalf("got %+v want %+v", got, want)
+				}
+				if want.Reject == "" {
+					b, err := wardcanon.Encode(value, false)
+					if err != nil || hex.EncodeToString(b) != want.UTF8Hex {
+						t.Fatalf("bytes with the NFC rule skipped differ: %q (%v)", b, err)
+					}
+				}
+				skip(t, "canon/ward-canon-1 NFC undecidable outside Latin-1 (refused as NFC_UNVERIFIABLE, expected "+map[bool]string{true: "accept", false: want.Reject}[want.Reject == ""]+")")
+			})
+		}
+	}},
+	{regexp.MustCompile(`^chain/cases\.json$`), func(t *testing.T, rel string) {
+		f := load(t, rel)
+		for _, v := range objects(t, arr(t, f, "vectors")) {
+			v := v
+			t.Run(str(t, v, "name"), func(t *testing.T) {
+				in := obj(t, v, "input")
+				opts := chain.Options{RequireSignatures: get(t, in, "require_signatures").(bool)}
+				if tips, ok := jcs.AsArray(get(t, in, "tips")); ok {
+					opts.Tips = tips
+				}
+				if pemText, ok := jcs.AsString(get(t, in, "public_key_pem")); ok {
+					blk, _ := pem.Decode([]byte(pemText))
+					if blk == nil {
+						t.Fatal("public_key_pem is not PEM")
+					}
+					k, err := x509.ParsePKIXPublicKey(blk.Bytes)
+					pub, isEd := k.(ed25519.PublicKey)
+					if err != nil || !isEd {
+						t.Fatalf("public_key_pem: %v", err)
+					}
+					if base64.RawURLEncoding.EncodeToString(pub) != str(t, in, "public_key") {
+						t.Fatal("public_key_pem and public_key differ")
+					}
+					opts.PublicKey = pub
+				}
+				if id, ok := jcs.AsString(get(t, in, "expected_key_id")); ok {
+					opts.ExpectedKeyID = &id
+				}
+				entries, _ := jcs.AsArray(get(t, in, "entries"))
+				r := chain.Verify(str(t, in, "chain_id"), entries, opts)
+				exp := obj(t, v, "expected")
+				if r.Status == chain.Unverifiable {
+					// Permitted only where an NFC decision needs Unicode data: the chain
+					// holds a string outside Latin-1 and the reference either accepted it
+					// or rejected it as not NFC.
+					es, _ := jcs.Canonicalize(get(t, in, "entries"))
+					st := str(t, exp, "status")
+					nfcReject := st == chain.Broken && str(t, exp, "reason") == "SCHEMA_INVALID" && str(t, obj(t, exp, "details"), "rule") == "nfc-well-formed"
+					if r.Reason != wardcanon.NFCUnverifiable || !nonLatin1(string(es)) || !(st == chain.Intact || st == chain.Partial || nfcReject) {
+						t.Fatalf("UNVERIFIABLE (%s) where the reference says %s", r.Reason, st)
+					}
+					skip(t, "chain NFC undecidable outside Latin-1 (UNVERIFIABLE, expected "+st+")")
+					return
+				}
+				got, _ := jcs.Canonicalize(withoutMessage(r.JSON()))
+				want, _ := jcs.Canonicalize(withoutMessage(exp))
+				if string(got) != string(want) {
+					t.Fatalf("\n got  %s\n want %s", got, want)
+				}
+				pass("chain")
+			})
+		}
 	}},
 	{regexp.MustCompile(`^canon/legacy/(quox-sortkeys-v1|volt-canonical-src|volt-sdk-canonical)\.json$`), func(t *testing.T, rel string) {
 		// quox-sortkeys-v1 is frozen verify-only and not implemented here (nor in ward-sdk or
