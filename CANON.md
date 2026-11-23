@@ -51,7 +51,7 @@ values WARD hashes it never conflicts with JCS. The same depth limit applies.
 
 | Verifier | jcs-rfc8785 | ward-canon-1 | ward-pipe-v0.1 | quox-sortkeys-v1 |
 |---|---|---|---|---|
-| TypeScript (`@quox/ward`) | yes | yes | yes (existing v0.1 code) | stub |
+| TypeScript (`@quox/ward`) | yes | yes, with 2 known deviations: serialises non-integers and has no depth cap (vectors num_1_5, num_0_1, depth_129; fix pending) | yes (existing v0.1 code) | stub |
 | Python (`quoxproof`) | yes | yes | recorded-hash check only | stub |
 | Go (`verifiers/go`) | yes (plain JCS; no NFC producer rule) | yes (NFC decided only inside U+0000..U+00FF; elsewhere refused as `NFC_UNVERIFIABLE`) | yes | not yet |
 | quox-dashboard collector | yes (TRUST-LAYER P1) | yes (v0.2 writer, off by default) | yes | yes (production code) |
