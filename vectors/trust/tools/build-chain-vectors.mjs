@@ -694,6 +694,60 @@ for (const pair of pipe.delimiter_injection) {
   gen('tip_expected_key_id_mismatch', 'expected_key_id bound out of band differs from the tip key_id', { entries: es, tips: [signed(3)], public_key_pem: k.pem, expected_key_id: 'ed25519:sha256:0000000000000000' })
 }
 
+// Exported windows (TRUST-LAYER-P9, rehearsal 2026-11-27): a valid chain exported from a seq above 1
+// is a WINDOW, not a fault. Every verifier walks it from its first entry (links, seq continuity, chain
+// hashes, in-window tips) and reports PARTIAL WINDOWED naming the unanchored start; a decided failure
+// inside the window is BROKEN with that reason, in the usual rule order.
+{
+  const k = testKey('active')
+  const es = build(['0.1', '0.1', '0.1', '0.1', '0.2', '0.2', '0.2'])
+  const win = () => clone(es.slice(2))
+  const tip = (seq) => { const t = { tip_id: `tip-p9-w${seq}`, chain_id: CID, tip_seq: seq, tip_chain_hash: es[seq - 1].chain_hash, entry_count: seq, created_at: '2026-11-21T09:10:00.000Z', key_id: k.keyId }; t.sig = signTip(t.tip_chain_hash, k.priv); return t }
+  gen('window_valid_partial', 'entries 3..7 of a valid mixed v0.1/v0.2 chain (the 2026-11-27 rehearsal shape): PARTIAL WINDOWED, start unanchored', { entries: win() })
+  gen('window_single_entry_partial', 'entry 6 alone: PARTIAL WINDOWED', { entries: clone(es.slice(5, 6)) })
+  gen('window_tips_in_and_outside', 'window 3..7 with signed tips at 2 (before), 5 (inside) and 9 (beyond): the inside tip verifies, the others are listed, not failed', { entries: win(), tips: [tip(2), tip(5), { ...tip(7), tip_id: 'tip-p9-w9', tip_seq: 9 }], public_key_pem: k.pem })
+  {
+    const w = win()
+    w[3].payload_hash = PH(99)
+    gen('window_tamper_inside_broken', 'window 3..7 with the payload_hash of seq 6 (v0.2) changed: BROKEN CHAIN_HASH_MISMATCH', { entries: w })
+  }
+  {
+    const w = win()
+    w[1].payload_hash = PH(98)
+    gen('window_tamper_v0_1_inside_broken', 'window 3..7 with the payload_hash of seq 4 (v0.1) changed: BROKEN CHAIN_HASH_MISMATCH', { entries: w })
+  }
+  {
+    const w = win()
+    w.splice(2, 1)
+    gen('window_gap_broken', 'window 3..7 with seq 5 removed: BROKEN SEQ_INVALID', { entries: w })
+  }
+  {
+    const w = win()
+    w[2].prev_chain_hash = w[0].chain_hash
+    w[2].chain_hash = hashOf(w[2])
+    w[3].prev_chain_hash = w[2].chain_hash
+    w[3].chain_hash = hashOf(w[3])
+    w[4].prev_chain_hash = w[3].chain_hash
+    w[4].chain_hash = hashOf(w[4])
+    gen('window_broken_link_broken', 'window 3..7 where seq 5 links to seq 3 (hashes recomputed downstream): BROKEN CHAIN_LINK_BROKEN', { entries: w })
+  }
+  {
+    const w = win()
+    const t = tip(5)
+    t.tip_chain_hash = es[3].chain_hash
+    t.sig = signTip(t.tip_chain_hash, k.priv)
+    gen('window_tip_mismatch_inside_broken', 'window 3..7 with a tip at seq 5 carrying seq 4\'s hash: BROKEN TIP_MISMATCH', { entries: w, tips: [t], public_key_pem: k.pem })
+  }
+  {
+    const w = win()
+    w[3].ward_version = '0.1'
+    w[3].chain_hash = hashOf(w[3])
+    w[4].prev_chain_hash = w[3].chain_hash
+    w[4].chain_hash = hashOf(w[4])
+    gen('window_version_downgrade_broken', 'window 3..7 where seq 6 declares v0.1 after seq 5 declared v0.2: BROKEN VERSION_DOWNGRADE', { entries: w })
+  }
+}
+
 // NFC precedence, identical in every verifier (TRUST-LAYER-P9, CANON.md section 4):
 //   1. any decided failure (link, seq, chain hash, tip, a schema reject not resting on an undecided
 //      NFC answer) gives that BROKEN reason, in the usual rule order;
@@ -826,6 +880,7 @@ vendored TypeScript reference returned when run, never a hand-written value.
 - \`expected\`: the ward-sdk \`verifyChain\` result as JSON (\`status\`, \`reason\`, \`details\`, and for INTACT the head, counts and \`warnings\`).
 - Sources: the ${sdkManifest.fixtures.length} ward-sdk conformance fixtures (asserted against ward-sdk's own manifest), the two WARD \`examples\` chains (single-chain asserted equal to its published \`verification-result.json\`), and generated chains: mixed versions, downgrade, unknown version, schema faults, tips, and each ward-pipe-v0.1 delimiter-injection tuple as the third entry of the captured chain under both versions, plus the A-to-B row rewrite keeping A's stored hash. In both captured pairs tuple B already fails Step 0 (a \`|\` in \`payload_hash\`, or a \`source_kind\` outside the enum), so B and the rewrite are SCHEMA_INVALID under either version, and tuple A under v0.1 is INTACT with the delimiter-injection warning. The collision itself (same v0.1 hash, different v0.2 hash) is pinned at the hash level in \`canon/legacy/ward-pipe-v0.1.json\`.
 - NFC precedence, identical in TypeScript, Python and Go: any decided failure (link, seq, chain hash, tip, a schema reject not resting on an undecided NFC answer) is BROKEN with that reason in the usual rule order; else any hash-body string whose NFC cannot be decided gives \`UNVERIFIABLE\` \`NFC_UNVERIFIABLE\`; else the normal verdict. The vectors carrying \`nfc_undecidable\` pin it: \`code_points\` are to be treated as locally unassigned (TypeScript and Python inject that through their test hooks; Go cannot decide them anyway), and the result must equal \`expected_by_verifier\` for that verifier, details compared without \`message\` and \`unicode_version\`. \`expected\` stays the full-data result.
+- Exported windows (the \`window_*\` vectors): a chain whose first entry has seq above 1 is a window of a longer chain. Every verifier walks it from that entry: seq continuity from the first seq, every internal link, every chain hash, version monotonicity and duplicate sources inside it, and the tips whose \`tip_seq\` falls inside it (the others are listed in \`details.tips_outside_window\`, never failed). With no decided failure the result is \`PARTIAL\` \`WINDOWED\`, its details naming the unanchored start (\`unanchored_seq\`, \`unanchored_prev_chain_hash\`), never INTACT (nothing proves what precedes the window) and never BROKEN; a decided failure inside the window is BROKEN with that reason, in the usual rule order and with the NFC precedence above. A chain that starts at seq 1 is unchanged.
 - Results: ${Object.entries(statusTally).sort().map(([k, n]) => `${k} ${n}`).join('; ')}.
 
 Known ward-sdk behaviour recorded as is (a verifier matching these vectors matches it):

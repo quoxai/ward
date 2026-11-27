@@ -485,12 +485,14 @@ func walk(chainID, genesis string, es []entry, opts Options, broken func(string,
 	strOf := func(e entry, n string) string { s, _ := e.str(n); return jsUTF8(s) }
 	jstr := func(s string) jcs.Value { return jcs.Str(s) }
 
-	// Step 1: genesis.
+	// Step 1: genesis. A first entry with seq > 1 (Step 0 proved seq is an
+	// integer >= 1) is an exported window: walked from its own start, which
+	// is unanchored, so the best it reaches is PARTIAL WINDOWED; a decided
+	// failure inside it is still BROKEN.
 	first := es[0]
-	if seqOf(first) != 1 {
-		return broken("SEQ_INVALID", Detail{Key: "message", Value: jstr("first entry seq is not 1")}, first.detail("found_seq", "seq"))
-	}
-	if strOf(first, "prev_chain_hash") != genesis {
+	firstSeq := seqOf(first)
+	windowed := firstSeq > 1
+	if !windowed && strOf(first, "prev_chain_hash") != genesis {
 		return broken("GENESIS_MISMATCH", Detail{Key: "expected", Value: jstr(genesis)}, first.detail("found", "prev_chain_hash"))
 	}
 
@@ -498,11 +500,14 @@ func walk(chainID, genesis string, es []entry, opts Options, broken func(string,
 	type src struct{ kind, id string }
 	seen := map[src]bool{}
 	prev := genesis
+	if windowed {
+		prev = strOf(first, "prev_chain_hash")
+	}
 	warnings := append([]string{}, legacyWarnings...)
 	sawCurrent := false
 	for i, e := range es {
-		if seqOf(e) != float64(i+1) {
-			return broken("SEQ_INVALID", Detail{Key: "expected_seq", Value: float64(i + 1)}, e.detail("found_seq", "seq"), e.detail("ward_entry_id", "ward_entry_id"))
+		if seqOf(e) != firstSeq+float64(i) {
+			return broken("SEQ_INVALID", Detail{Key: "expected_seq", Value: firstSeq + float64(i)}, e.detail("found_seq", "seq"), e.detail("ward_entry_id", "ward_entry_id"))
 		}
 		if strOf(e, "prev_chain_hash") != prev {
 			return broken("CHAIN_LINK_BROKEN", e.detail("seq", "seq"), e.detail("ward_entry_id", "ward_entry_id"),
@@ -553,6 +558,7 @@ func walk(chainID, genesis string, es []entry, opts Options, broken func(string,
 		expectedKeyID = &id
 	}
 	tipsVerified, sigsVerified := 0, 0
+	tipsOutside := []jcs.Value{} // a window lists the tips it cannot check, never fails them
 	for _, tv := range opts.Tips {
 		to, _ := jcs.AsObject(tv)
 		tip := entry{to}
@@ -563,6 +569,13 @@ func walk(chainID, genesis string, es []entry, opts Options, broken func(string,
 				at = &es[i]
 				break
 			}
+		}
+		if at == nil && windowed {
+			if !tipSeqPresent {
+				tipSeq = nil
+			}
+			tipsOutside = append(tipsOutside, tipSeq)
+			continue
 		}
 		if at == nil {
 			return Result{Status: Partial, ChainID: chainID, Reason: "INCOMPLETE_CHAIN", Details: []Detail{
@@ -616,6 +629,21 @@ func walk(chainID, genesis string, es []entry, opts Options, broken func(string,
 	wv, _ := last.get("ward_version")
 	seq, _ := last.get("seq")
 	ch, _ := last.get("chain_hash")
+	if windowed {
+		ws := make([]jcs.Value, 0, len(warnings))
+		for _, w := range warnings {
+			ws = append(ws, jstr(w))
+		}
+		from, to := jsString(firstSeq, true), jsString(seq, true)
+		return Result{Status: Partial, ChainID: chainID, Reason: "WINDOWED", Details: []Detail{
+			{Key: "message", Value: jstr("window seq " + from + ".." + to + ": every link, seq and chain hash inside it verified; its first entry is not anchored to genesis (its prev_chain_hash is not checked against any earlier entry)")},
+			{Key: "window_from", Value: firstSeq}, {Key: "window_to", Value: seq},
+			{Key: "unanchored_seq", Value: firstSeq}, first.detail("unanchored_prev_chain_hash", "prev_chain_hash"),
+			{Key: "ward_version", Value: wv}, {Key: "entry_count", Value: float64(len(es))},
+			{Key: "head_seq", Value: seq}, {Key: "head_chain_hash", Value: ch}, {Key: "genesis_verified", Value: false},
+			{Key: "tips_verified", Value: float64(tipsVerified)}, {Key: "signatures_verified", Value: float64(sigsVerified)},
+			{Key: "tips_outside_window", Value: tipsOutside}, {Key: "warnings", Value: ws}}}
+	}
 	return Result{Status: Intact, ChainID: chainID, WardVersion: wv, EntryCount: len(es), HeadSeq: seq, HeadChainHash: ch,
 		TipsVerified: tipsVerified, SignaturesVerified: sigsVerified, Warnings: warnings}
 }

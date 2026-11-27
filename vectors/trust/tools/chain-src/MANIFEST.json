@@ -3,7 +3,7 @@
   "repos": {
     "ward-sdk": {
       "remote": "github.com/quoxai/ward-sdk",
-      "ref": "b4d87e4e78bc73a9eb9c6f2ee967abe7e9a716b9",
+      "ref": "3437597e6e0d1a8702e3ef20e4c04d9bf3313c94",
       "files": {
         "src/crypto.ts": {
           "sha256": "9374571a86684e70158c1e755b5f196bc6bfb7fd3c61e8966a0238ff5453b1d7",
@@ -31,9 +31,9 @@
           "bytes": 4472
         },
         "src/verify.ts": {
-          "sha256": "d737d45a8098002b8710ac9d5aed627cde25f98952e1a13e7d782c02468794af",
-          "git_blob": "8005b59c07a3a42021b2a1b62151364713a39c81",
-          "bytes": 20081
+          "sha256": "ac0759d6e98c68929dc3bf04d0165544b4ba4e6f2d6ed4ba8e02f6edff24fa14",
+          "git_blob": "c1ad7de36c93682a13aec1f98a3458166f53e21b",
+          "bytes": 21536
         },
         "conformance/fixtures/manifest.json": {
           "sha256": "cb957f2d37176a7c156b49fd91233c5a5e28b1be28c2ab8616d96128aad3bf42",

@@ -70,3 +70,11 @@ One precedence for ward-canon-1 and chain results, identical in TypeScript, Pyth
 that failure in the usual rule order, else any string whose NFC cannot be decided gives `NFC_UNVERIFIABLE`
 (chain status `UNVERIFIABLE`), else the normal result; the `nfc_undecidable` vectors pin it. One undecidable
 code point makes the whole string undecidable.
+
+An exported window (a chain whose first entry has seq above 1) is verified the same way in TypeScript, Python
+and Go: every link, seq continuity from that first seq, every chain hash, version monotonicity, duplicate
+sources and the tips inside the window are checked (tips outside it are listed, never failed). With no decided
+failure the status is `PARTIAL`, reason `WINDOWED` (the collector's reason for a windowed verify), with details
+naming the unanchored start (`unanchored_seq`, `unanchored_prev_chain_hash`); never `INTACT`, since nothing
+proves what precedes the window, and never `BROKEN`. A decided failure inside the window is `BROKEN` with that
+reason, under the precedence above. A chain starting at seq 1 is unchanged; the `window_*` chain vectors pin it.
