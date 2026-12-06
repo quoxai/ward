@@ -698,7 +698,8 @@ var handlers = []handler{
 			t.Fatalf("want KEYSET_ROLLBACK, got %v", err)
 		}
 	}},
-	{regexp.MustCompile(`^keyset/cases\.json$`), func(t *testing.T, rel string) {
+	// keyset/root-rotation-cases.json (every pinned root must sign) has the same shape and rule engine.
+	{regexp.MustCompile(`^keyset/(cases|root-rotation-cases)\.json$`), func(t *testing.T, rel string) {
 		for _, v := range objects(t, arr(t, load(t, rel), "vectors")) {
 			v := v
 			t.Run(str(t, v, "name"), func(t *testing.T) {

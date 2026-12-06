@@ -69,9 +69,13 @@ Rules:
 - `seq` strictly increases with each new set from an issuer. A verifier that has seen `seq = n` MUST reject a
   set with `seq < n` (`KEYSET_ROLLBACK`); an equal `seq` is accepted. Verifiers that run for a long time MUST
   keep the highest `seq` seen durably, so a restart cannot be used to roll a set back.
-- `set_signatures`: Ed25519 by a pinned root over `jcs-rfc8785(set without set_signatures)`.
+- `set_signatures`: Ed25519 over `jcs-rfc8785(set without set_signatures)`, one entry per root that signs the
+  set. A verifier requires a valid entry by EVERY root it pins (§5 step 4); entries by keys it does not pin are
+  ignored.
 - Root rotation: the new set is signed by the old root AND the new root, and the change is recorded in the
-  transparency log (P6).
+  transparency log (P6). During the rotation a verifier may pin the old root, the new root, or both, and the set
+  verifies under each. Operators unpin the old root after the rotation completes; from then on sets signed only
+  by the new root verify, and a verifier still pinning the old root rejects them.
 - Publication: `GET /.well-known/quox-keyset.json` on the issuing instance, and a copy inside every exported
   evidence bundle so offline verification needs no network.
 
@@ -95,9 +99,15 @@ Evaluate in this order; the first failing rule names the result.
 3. **No key set available:** if the artifact embeds a public key, verify with it: `INTEGRITY_ONLY` if it
    verifies (the bytes are intact; who signed is unproven), else `SIGNATURE_INVALID`. With no embedded key:
    `UNKNOWN_KEY`. An embedded key MUST NEVER yield `VALID`.
-4. **Key set:** structure first (`KEYSET_INVALID`); a `set_signatures` entry by a pinned root MUST verify
-   (`KEYSET_SIGNATURE_INVALID`); rollback check (`KEYSET_ROLLBACK`). A key set that fails MUST NOT fall back
-   to any other key.
+4. **Key set:** structure first (`KEYSET_INVALID`); a `set_signatures` entry by EVERY pinned root MUST verify,
+   each root re-deriving to its `key_id` (`KEYSET_SIGNATURE_INVALID`, naming the root that has no valid
+   signature; with no pinned root at all, also `KEYSET_SIGNATURE_INVALID`). Entries by keys that are not pinned
+   are ignored. Then the rollback check (`KEYSET_ROLLBACK`). A key set that fails MUST NOT fall back to any
+   other key.
+   A MALFORMED pinned root (not Ed25519, a public key that does not decode to 32 bytes, or a `key_id` that
+   does not re-derive from it) fails closed with `KEYSET_SIGNATURE_INVALID`; it is never skipped. Change
+   note (FND_01M94FSW3660KZSME43G4ZJ9K4): earlier verifiers skipped such a pin silently, so an operator with a
+   bad pin will now see verification fail until the pin is fixed.
 5. Entries with the artifact's `key_id`: none is `UNKNOWN_KEY`; if none re-derives to that `key_id`,
    `KEY_ID_MISMATCH`. Each re-deriving candidate is evaluated through steps 6 to 11; the first `VALID` wins,
    else the first candidate's result.

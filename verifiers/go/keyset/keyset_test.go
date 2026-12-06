@@ -1,6 +1,12 @@
 package keyset
 
 import (
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/quoxai/ward/verifiers/go/jcs"
@@ -57,4 +63,87 @@ func TestParseMissingIsNotNull(t *testing.T) {
 	if _, err := Parse(v); err == nil || err.(*Error).Code != Invalid {
 		t.Fatalf("missing not_after: got %v want KEYSET_INVALID", err)
 	}
+}
+
+// --- every pinned root must sign (FND_01M94FSW3660KZSME43G4ZJ9K4) -----------
+
+type testRoot struct {
+	priv ed25519.PrivateKey
+	pin  PinnedKey
+}
+
+func newTestRoot(name string) testRoot {
+	seed := sha256.Sum256([]byte("TEST ONLY ward keyset every-root unit test: " + name))
+	priv := ed25519.NewKeyFromSeed(seed[:])
+	pub := priv.Public().(ed25519.PublicKey)
+	return testRoot{priv: priv, pin: PinnedKey{KeyID: hex.EncodeToString(pub[:8]), Alg: "Ed25519", PublicKey: base64.RawURLEncoding.EncodeToString(pub)}}
+}
+
+const everyRootBody = `"type":"quox-keyset","version":1,"issuer":"x","seq":1,"issued_at":"2026-01-01T00:00:00Z",
+	"keys":[{"key_id":"0000000000000000","alg":"Ed25519","public_key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+	"purposes":["report"],"not_before":"2026-01-01T00:00:00Z","not_after":null,"status":"active","revoked_at":null,"revocation_reason":null}]`
+
+// signedSet returns the test set with one set signature per signer; a signer
+// paired with a non-nil "as" signs under that root's key_id instead (a forged entry).
+func signedSet(t *testing.T, signers []testRoot, as []*testRoot) jcs.Value {
+	t.Helper()
+	body, err := jcs.ParseUTF8([]byte("{" + everyRootBody + "}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := jcs.Canonicalize(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := make([]string, 0, len(signers))
+	for i, s := range signers {
+		kid := s.pin.KeyID
+		if as != nil && as[i] != nil {
+			kid = as[i].pin.KeyID
+		}
+		sig := base64.RawURLEncoding.EncodeToString(ed25519.Sign(s.priv, msg))
+		entries = append(entries, fmt.Sprintf(`{"key_id":%q,"alg":"Ed25519","sig":%q}`, kid, sig))
+	}
+	v, err := jcs.ParseUTF8([]byte("{" + everyRootBody + `,"set_signatures":[` + strings.Join(entries, ",") + "]}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func TestVerifyRequiresEveryPinnedRoot(t *testing.T) {
+	root, next, outsider := newTestRoot("root"), newTestRoot("root-next"), newTestRoot("root-outsider")
+	pins := func(rs ...testRoot) []PinnedKey {
+		out := make([]PinnedKey, 0, len(rs))
+		for _, r := range rs {
+			out = append(out, r.pin)
+		}
+		return out
+	}
+	ok := func(name string, doc jcs.Value, roots []PinnedKey) {
+		if _, err := Verify(doc, roots, nil); err != nil {
+			t.Errorf("%s: got %v want accepted", name, err)
+		}
+	}
+	fails := func(name string, doc jcs.Value, roots []PinnedKey, missing string) {
+		_, err := Verify(doc, roots, nil)
+		ke, isKe := err.(*Error)
+		if !isKe || ke.Code != SignatureInvalid {
+			t.Errorf("%s: got %v want KEYSET_SIGNATURE_INVALID", name, err)
+			return
+		}
+		if missing != "" && !strings.Contains(ke.Msg, "pinned root "+missing+" has no valid set signature") {
+			t.Errorf("%s: message %q does not name root %s", name, ke.Msg, missing)
+		}
+	}
+	ok("single pinned root signs", signedSet(t, []testRoot{root}, nil), pins(root))
+	ok("two pinned roots both sign", signedSet(t, []testRoot{root, next}, nil), pins(root, next))
+	fails("second root signature stripped", signedSet(t, []testRoot{root}, nil), pins(root, next), next.pin.KeyID)
+	fails("first root signature stripped", signedSet(t, []testRoot{next}, nil), pins(root, next), root.pin.KeyID)
+	// next's entry is present but signed by root's key: invalid for next.
+	fails("pinned root signature present but invalid", signedSet(t, []testRoot{root, root}, []*testRoot{nil, &next}), pins(root, next), next.pin.KeyID)
+	ok("unpinned new root signature ignored", signedSet(t, []testRoot{root, next}, nil), pins(root))
+	ok("unpinned outsider signature ignored", signedSet(t, []testRoot{outsider, root}, nil), pins(root))
+	fails("only unpinned signers", signedSet(t, []testRoot{outsider}, nil), pins(root), root.pin.KeyID)
+	fails("no pinned roots", signedSet(t, []testRoot{root}, nil), nil, "")
 }
