@@ -104,6 +104,10 @@ Evaluate in this order; the first failing rule names the result.
    signature; with no pinned root at all, also `KEYSET_SIGNATURE_INVALID`). Entries by keys that are not pinned
    are ignored. Then the rollback check (`KEYSET_ROLLBACK`). A key set that fails MUST NOT fall back to any
    other key.
+   A MALFORMED pinned root (not Ed25519, a public key that does not decode to 32 bytes, or a `key_id` that
+   does not re-derive from it) fails closed with `KEYSET_SIGNATURE_INVALID`; it is never skipped. Change
+   note (FND_01M94FSW3660KZSME43G4ZJ9K4): earlier verifiers skipped such a pin silently, so an operator with a
+   bad pin will now see verification fail until the pin is fixed.
 5. Entries with the artifact's `key_id`: none is `UNKNOWN_KEY`; if none re-derives to that `key_id`,
    `KEY_ID_MISMATCH`. Each re-deriving candidate is evaluated through steps 6 to 11; the first `VALID` wins,
    else the first candidate's result.
