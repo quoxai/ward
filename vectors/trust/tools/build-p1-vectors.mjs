@@ -467,7 +467,7 @@ function testKey(name) {
   const pub = rawPub(priv)
   return { name, seed, priv, pub, key_id: pub.subarray(0, 8).toString('hex'), public_key: b64u(pub) }
 }
-const K = Object.fromEntries(['root', 'root-attacker', 'active', 'facts2', 'approval', 'retired', 'revoked', 'unlisted', 'tsa', 'tsa-untrusted', 'badid', 'frac'].map((n) => [n, testKey(n)]))
+const K = Object.fromEntries(['root', 'root-attacker', 'active', 'facts2', 'approval', 'retired', 'revoked', 'unlisted', 'tsa', 'tsa-untrusted', 'badid', 'frac', 'root-next'].map((n) => [n, testKey(n)]))
 const sign = (k, bytes) => b64u(edSign(null, Buffer.from(bytes), k.priv))
 
 // ---------------------------------------------------------------------------
@@ -502,6 +502,12 @@ const KEYSET_TAMPERED = { ...KEYSET, seq: 9 } // signed as seq 7, served as seq 
 const KEYSET_ATTACKER = signedKeyset(KS_BODY, [K['root-attacker']])
 const KEYSET_BADID = signedKeyset({ ...KS_BODY, seq: 8, keys: [...KEYS, keyEntry(K.badid, { key_id: K.unlisted.key_id, purposes: ['report'], not_before: '2026-07-01T00:00:00Z' })] }, [K.root])
 const PINNED_ROOTS = [{ key_id: K.root.key_id, alg: 'Ed25519', public_key: K.root.public_key }]
+// Root rotation (KEYSET.md section 3): the new set is signed by the old root AND the new root, and a
+// verifier requires a valid set signature by EVERY root it pins; signatures by unpinned keys are ignored.
+const pinOf = (k) => ({ key_id: k.key_id, alg: 'Ed25519', public_key: k.public_key })
+const PINNED_ROTATION = [pinOf(K.root), pinOf(K['root-next'])]
+const KEYSET_ROTATION = signedKeyset(KS_BODY, [K.root, K['root-next']])
+const KEYSET_ROTATION_FORGED = { ...KEYSET_ROTATION, set_signatures: [KEYSET_ROTATION.set_signatures[0], { ...KEYSET_ROTATION.set_signatures[1], sig: KEYSET_ROTATION.set_signatures[0].sig }] }
 const TRUSTED_TSA = [{ key_id: K.tsa.key_id, alg: 'Ed25519', public_key: K.tsa.public_key }]
 
 // Test time proof (P1 stand-in for an RFC 3161 TSR; real TSR vectors arrive in P4).
@@ -557,6 +563,16 @@ const KEYSET_CASES = [
   ['KEY_ID_MISMATCH', 'root-signed set lists a key under a key_id its public key does not re-derive to', base({ keyset: KEYSET_BADID, artifact: rep({ key: { ...K.badid, key_id: K.unlisted.key_id }, signer: K.badid }) }), 'KEY_ID_MISMATCH'],
   ['RETIRED_KEY_TIP', 'NAMED EXIT VECTOR: a WARD tip signed by a key that has since been retired is still VALID after rotation', base({ artifact: tip({ key: K.retired, claimed_time: '2026-05-15T08:30:00Z' }) }), 'VALID', [], ['TIME_UNCORROBORATED']],
   ['RETIRED_KEY_TIP_CORROBORATED', 'the same retired-key tip with a trusted time proof: VALID with no warning', base({ artifact: tip({ key: K.retired, claimed_time: '2026-05-15T08:30:00Z', time_proof: timeProof(K.tsa, TIP_BYTES, '2026-05-15T08:30:02Z') }) }), 'VALID'],
+]
+
+// Root rotation: every pinned root must sign the set (FND_01M94FSW3660KZSME43G4ZJ9K4).
+const ROOT_ROTATION_CASES = [
+  ['KEYSET_ROTATION_BOTH_ROOTS_SIGNED', 'rotation set signed by the old and the new root, both pinned', base({ keyset: KEYSET_ROTATION, pinned_roots: PINNED_ROTATION, artifact: rep({ key: K.active }) }), 'VALID'],
+  ['KEYSET_ROTATION_OLD_ROOT_PINNED_ONLY', 'rotation set signed by both roots, only the old root pinned: the unpinned signature is ignored', base({ keyset: KEYSET_ROTATION, artifact: rep({ key: K.active }) }), 'VALID'],
+  ['KEYSET_ROTATION_NEW_ROOT_PINNED_ONLY', 'rotation set signed by both roots, only the new root pinned (after the old root is unpinned)', base({ keyset: KEYSET_ROTATION, pinned_roots: [pinOf(K['root-next'])], artifact: rep({ key: K.active }) }), 'VALID'],
+  ['KEYSET_SIG_ONE_ROOT_STRIPPED', 'two pinned roots, the new root signature stripped (only the old root signed)', base({ pinned_roots: PINNED_ROTATION, artifact: rep({ key: K.active }) }), 'KEYSET_SIGNATURE_INVALID'],
+  ['KEYSET_SIG_FIRST_ROOT_STRIPPED', 'two pinned roots, the old root signature stripped (only the new root signed)', base({ keyset: signedKeyset(KS_BODY, [K['root-next']]), pinned_roots: PINNED_ROTATION, artifact: rep({ key: K.active }) }), 'KEYSET_SIGNATURE_INVALID'],
+  ['KEYSET_SIG_PINNED_ROOT_INVALID', 'two pinned roots, the new root entry is present but its signature does not verify', base({ keyset: KEYSET_ROTATION_FORGED, pinned_roots: PINNED_ROTATION, artifact: rep({ key: K.active }) }), 'KEYSET_SIGNATURE_INVALID'],
 ]
 
 // ---------------------------------------------------------------------------
@@ -819,6 +835,10 @@ files['keyset/cases.json'] = {
   time_proof_model: 'test-time-statement-v0: {type, tsa_key_id, statement: {digest_alg: "sha-256", digest: hex sha256(signed bytes), time}, sig: Ed25519 by the TSA key over jcs-rfc8785(statement)}. A P1 STAND-IN for RFC 3161; real TSR vectors come in P4.',
   vectors: KEYSET_CASES.map(caseObj),
 }
+files['keyset/root-rotation-cases.json'] = {
+  description: 'Root rotation (KEYSET.md section 3 and section 5 step 4): a set_signatures entry by EVERY pinned root must verify over jcs-rfc8785(set minus set_signatures), else KEYSET_SIGNATURE_INVALID; signatures by keys that are not pinned are ignored. Same vector shape and rule engine as keyset/cases.json.',
+  vectors: ROOT_ROTATION_CASES.map(caseObj),
+}
 files['envelope/cases.json'] = {
   description: 'Draft section 5: the same message as a JSON envelope and as COSE_Sign1 (RFC 9052, tag 18), verified with the same key set, rules and result codes. COSE signed bytes = Sig_structure ["Signature1", protected, h\'\', payload].',
   message: MESSAGE,
@@ -830,7 +850,7 @@ files['envelope/cases.json'] = {
 
 // Self-consistency: the signatures we claim verify must verify, and the
 // signed_bytes_source must reproduce signed_bytes_hex.
-for (const v of files['keyset/cases.json'].vectors) {
+for (const v of [...files['keyset/cases.json'].vectors, ...files['keyset/root-rotation-cases.json'].vectors]) {
   const a = v.inputs.artifact
   if (a.signed_bytes_source.kind === 'jcs-rfc8785') assert(hex(jcs(a.signed_bytes_source.message, true)) === a.signed_bytes_hex, `${v.name}: signed bytes source`)
   if (a.signed_bytes_source.kind === 'ward-tip') assert(hex(a.signed_bytes_source.tip_chain_hash) === a.signed_bytes_hex, `${v.name}: tip bytes`)
@@ -840,7 +860,7 @@ for (const v of files['keyset/cases.json'].vectors) {
 {
   const times = []
   const ksTimes = (ks) => { if (ks) { times.push(ks.issued_at); for (const k of ks.keys) times.push(k.not_before, k.not_after, k.revoked_at) } }
-  for (const v of files['keyset/cases.json'].vectors) {
+  for (const v of [...files['keyset/cases.json'].vectors, ...files['keyset/root-rotation-cases.json'].vectors]) {
     ksTimes(v.inputs.keyset)
     times.push(v.inputs.artifact.claimed_time, v.inputs.artifact.time_proof?.statement?.time)
   }
@@ -854,6 +874,15 @@ for (const ks of [KEYSET, KEYSET_ATTACKER, KEYSET_BADID, KEYSET_FRAC]) {
   const signer = Object.values(K).find((k) => k.key_id === set_signatures[0].key_id)
   assert(edVerify(null, Buffer.from(jcs(body, true)), createPublicKey(signer.priv), Buffer.from(set_signatures[0].sig, 'base64url')), 'keyset self-signature')
 }
+{ // the rotation set really carries a valid signature by each root, and the forged entry really fails
+  const { set_signatures, ...body } = KEYSET_ROTATION
+  const bytes = Buffer.from(jcs(body, true))
+  for (const [i, k] of [K.root, K['root-next']].entries()) {
+    assert(set_signatures[i].key_id === k.key_id && edVerify(null, bytes, createPublicKey(k.priv), Buffer.from(set_signatures[i].sig, 'base64url')), `rotation set signature by ${k.name}`)
+  }
+  const forged = KEYSET_ROTATION_FORGED.set_signatures[1]
+  assert(forged.key_id === K['root-next'].key_id && !edVerify(null, bytes, createPublicKey(K['root-next'].priv), Buffer.from(forged.sig, 'base64url')), 'forged rotation entry must not verify')
+}
 
 // ---------------------------------------------------------------------------
 // README section
@@ -861,7 +890,7 @@ for (const ks of [KEYSET, KEYSET_ATTACKER, KEYSET_BADID, KEYSET_FRAC]) {
 const MARKER = '<!-- P1 vectors: everything below this line is GENERATED by tools/build-p1-vectors.mjs -->'
 const count = (f) => files[f].vectors.length
 const jcsCount = Object.keys(jcsFiles).reduce((n, f) => n + count(f), 0)
-const allCodes = [...new Set([...files['keyset/cases.json'].vectors, ...ENVELOPE_CASES].map((v) => v.expected_result_code))].sort()
+const allCodes = [...new Set([...files['keyset/cases.json'].vectors, ...files['keyset/root-rotation-cases.json'].vectors, ...ENVELOPE_CASES].map((v) => v.expected_result_code))].sort()
 const readmeSection = `${MARKER}
 
 ## P1 vectors: canon/jcs, keyset, envelope
@@ -873,6 +902,7 @@ libraries are tools only, pinned in \`tools/xcheck/package.json\` (\`npm ci\` th
 |---|---|---|
 ${Object.keys(jcsFiles).map((f) => `| canon/jcs | \`${f}\` | ${count(f)} |`).join('\n')}
 | keyset | \`keyset/cases.json\` | ${count('keyset/cases.json')} |
+| keyset | \`keyset/root-rotation-cases.json\` | ${count('keyset/root-rotation-cases.json')} |
 | envelope | \`envelope/cases.json\` | ${count('envelope/cases.json')} |
 
 Also: \`keyset/test-keys.json\` (seeds, public keys, key_ids) and \`keyset/keyset-valid.json\` (the
@@ -923,7 +953,7 @@ Key set path (draft section 4):
 1. \`alg\` must be \`Ed25519\`, else \`UNSUPPORTED_ALG\`.
 2. The claimed time must be in the strict time profile, else \`ARTIFACT_INVALID\` (before any key set work, with or without a key set or time proof).
 3. No key set: with an embedded key, verify with it: \`INTEGRITY_ONLY\` if it verifies, else \`SIGNATURE_INVALID\`. Without one: \`UNKNOWN_KEY\`.
-4. Key set (structure first, including every time and required-null field: \`KEYSET_INVALID\`): a \`set_signatures\` entry by a pinned root must verify over jcs(set minus set_signatures), else \`KEYSET_SIGNATURE_INVALID\` (a malformed set is \`KEYSET_INVALID\`). \`seq < last_seen_seq\` is \`KEYSET_ROLLBACK\` (equal is fine).
+4. Key set (structure first, including every time and required-null field: \`KEYSET_INVALID\`): a \`set_signatures\` entry by EVERY pinned root must verify over jcs(set minus set_signatures) (the root re-derives to its key_id), else \`KEYSET_SIGNATURE_INVALID\`; signatures by keys that are not pinned are ignored, and no pinned root at all is \`KEYSET_SIGNATURE_INVALID\` (a malformed set is \`KEYSET_INVALID\`). \`seq < last_seen_seq\` is \`KEYSET_ROLLBACK\` (equal is fine).
 5. Entries whose \`key_id\` equals the artifact's: none is \`UNKNOWN_KEY\`; if none of them re-derives to that key_id from its public key, \`KEY_ID_MISMATCH\`. Each re-deriving candidate is evaluated (steps 6 to 11); the first VALID wins, else the first candidate's result.
 6. Purpose not listed: \`KEY_PURPOSE\`.
 7. Embedded key not byte-equal to the resolved key: \`EMBEDDED_KEY_MISMATCH\`.

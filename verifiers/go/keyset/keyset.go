@@ -326,9 +326,10 @@ func SignedBytes(doc *jcs.Object) ([]byte, error) {
 	return jcs.Canonicalize(doc.Without("set_signatures"))
 }
 
-// Verify checks structure, a set signature by a pinned root (the root must
-// re-derive to its key_id) and seq monotonicity (lower than lastSeenSeq is a
-// rollback; equal is fine). Errors are *Error.
+// Verify checks structure, a valid set signature by EVERY pinned root (each
+// root must re-derive to its key_id; signatures by keys that are not pinned
+// are ignored) and seq monotonicity (lower than lastSeenSeq is a rollback;
+// equal is fine). Errors are *Error.
 func Verify(doc jcs.Value, roots []PinnedKey, lastSeenSeq *float64) (*Keyset, error) {
 	ks, err := Parse(doc)
 	if err != nil {
@@ -338,31 +339,32 @@ func Verify(doc jcs.Value, roots []PinnedKey, lastSeenSeq *float64) (*Keyset, er
 	if err != nil {
 		return nil, &Error{Code: Invalid, Msg: "not canonicalisable: " + err.Error()}
 	}
+	if len(roots) == 0 {
+		return nil, &Error{Code: SignatureInvalid, Msg: "no set signature verifies against a pinned root"}
+	}
+	// EVERY pinned root must have a valid set signature (KEYSET.md: a rotation
+	// set is signed by the old root AND the new root). Signatures by keys that
+	// are not pinned are ignored.
 	sigs, _ := jcs.AsArray(field2(ks.Doc, "set_signatures"))
-	ok := false
-	for _, sv := range sigs {
-		s, _ := jcs.AsObject(sv)
-		kid, _ := jcs.AsString(field2(s, "key_id"))
-		sig, _ := jcs.AsString(field2(s, "sig"))
-		for _, root := range roots {
-			if root.Alg != "Ed25519" || root.KeyID == "" || root.KeyID != kid {
-				continue
+	for _, root := range roots {
+		raw, dok := DecodeBase64URL(root.PublicKey)
+		usable := root.Alg == "Ed25519" && root.KeyID != "" && dok && len(raw) == 32 && KeyIDFromRaw(raw) == root.KeyID
+		signed := false
+		for _, sv := range sigs {
+			if !usable {
+				break
 			}
-			raw, dok := DecodeBase64URL(root.PublicKey)
-			if !dok || len(raw) != 32 || KeyIDFromRaw(raw) != root.KeyID {
-				continue
-			}
-			if VerifyEd25519(raw, bytes, sig) {
-				ok = true
+			s, _ := jcs.AsObject(sv)
+			kid, _ := jcs.AsString(field2(s, "key_id"))
+			sig, _ := jcs.AsString(field2(s, "sig"))
+			if kid == root.KeyID && VerifyEd25519(raw, bytes, sig) {
+				signed = true
 				break
 			}
 		}
-		if ok {
-			break
+		if !signed {
+			return nil, &Error{Code: SignatureInvalid, Msg: "pinned root " + root.KeyID + " has no valid set signature"}
 		}
-	}
-	if !ok {
-		return nil, &Error{Code: SignatureInvalid, Msg: "no set signature verifies against a pinned root"}
 	}
 	if lastSeenSeq != nil && ks.Seq < *lastSeenSeq {
 		return nil, &Error{Code: Rollback, Msg: "seq is lower than last seen"}
