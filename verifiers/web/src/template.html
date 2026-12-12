@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="@CSP@">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>WARD offline verifier</title>
+<style>@CSS@</style>
+</head>
+<body>
+<header>
+  <h1>WARD offline verifier</h1>
+  <p class="lede">Checks a WARD chain export or a signed WARD envelope in this page, with no network: no request leaves it (its Content-Security-Policy allows none). The same code passes the shared WARD trust vectors.</p>
+  <p id="cryptoStatus" class="status pending">Checking WebCrypto Ed25519...</p>
+</header>
+<main>
+  <section>
+    <h2>1. What to verify</h2>
+    <p class="hint">Drop a file here or paste it: a chain export <code>{chain_id, entries, tips}</code>, a JSON envelope <code>{message, signature}</code>, or a COSE_Sign1 file (binary, or pasted as hex).</p>
+    <div id="bundleDrop" class="drop">
+      <textarea id="bundleText" rows="10" spellcheck="false" placeholder="Paste JSON or COSE hex, or drop a file"></textarea>
+      <p id="bundleFile" class="file"></p>
+      <input id="bundlePick" type="file">
+    </div>
+  </section>
+  <section>
+    <h2>2. Who you trust (optional for a chain)</h2>
+    <p class="hint">A signature only says who signed if you pin the key yourself. Give a key set with the root key(s) you pin, or for a chain a tip public key.</p>
+    <div class="grid">
+      <label>Key set (JSON)<textarea id="keysetText" rows="5" spellcheck="false" placeholder='{"type": "quox-keyset", ...}'></textarea></label>
+      <label>Pinned root key(s) (JSON)<textarea id="rootsText" rows="5" spellcheck="false" placeholder='{"key_id": "...", "alg": "Ed25519", "public_key": "..."}'></textarea></label>
+      <label>Tip public key for a chain (PEM or base64url)<textarea id="tipKeyText" rows="3" spellcheck="false" placeholder="-----BEGIN PUBLIC KEY-----"></textarea></label>
+      <label>Trusted time authority key(s) (JSON, optional)<textarea id="tsaText" rows="3" spellcheck="false"></textarea></label>
+      <label>Purpose the key must hold (envelopes)<input id="purpose" type="text" placeholder="report"></label>
+      <label>Claimed time (default: the message's issued_at)<input id="claimedTime" type="text" placeholder="2026-11-20T12:00:00Z"></label>
+      <label>Highest key set seq seen before (rollback guard)<input id="lastSeenSeq" type="text" inputmode="numeric"></label>
+      <label class="check"><input id="requireSigs" type="checkbox"> Require tip signatures</label>
+    </div>
+  </section>
+  <section>
+    <button id="verifyBtn" type="button">Verify</button>
+    <div id="result" class="result hidden" role="status" aria-live="polite">
+      <p id="resultCode" class="code"></p>
+      <p id="resultText" class="text"></p>
+      <details><summary>Full result</summary><pre id="resultJson"></pre></details>
+    </div>
+  </section>
+</main>
+<footer>
+  <p>Result codes follow WARD KEYSET.md section 7 and VERIFICATION.md. To check you have the published page, compare its SHA-256 with verifiers/web/SHA256SUMS (see verifiers/web/README.md).</p>
+</footer>
+<script type="module">@SCRIPT@</script>
+</body>
+</html>
