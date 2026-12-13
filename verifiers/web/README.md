@@ -72,10 +72,50 @@ web verifier dispatches `jcs-rfc8785` only. `web.test.mjs` covers tampered bundl
 the key set route for tips, the page entry point, and the reproducible build (two builds byte-identical,
 committed page and `SHA256SUMS` current, the module inlined byte for byte, a policy that blocks requests).
 
+## Tested browsers
+
+Run on 2026-12-13 against the committed `ward-verify.html` (sha256
+`3fe96d5f7920ebbb22ca8bb277c79d9d5b4c64f4e2fae2c99e3fe37e2ee14a97`), opened from `file://` in a context with networking off, driven
+through Playwright 1.66.0 on Linux x86_64 (headless):
+
+| Browser (as Playwright reported it) | Ed25519 self-test line on the page | Cases |
+|---|---|---|
+| Chromium 160.0.8195.19 (HeadlessChrome/160.0.8195.19) | `Ed25519 available (RFC 8032 test 1 verifies, a flipped bit fails). ward-web-verify/1` | 4 of 4 pass |
+| Firefox 162.0 (rv:162.0) | `Ed25519 available (RFC 8032 test 1 verifies, a flipped bit fails). ward-web-verify/1` | 4 of 4 pass |
+
+Each case is driven as a person would: the chain export is pasted into "What to verify" or picked with
+its file input, the tip public key (PEM) is pasted, then Verify is pressed and the visible result is
+read. The visible code must equal the vector's expected status, and the visible sentence must equal
+what the same module says under Node for the same input. Both browsers showed, word for word:
+
+| Case (vector from `vectors/trust/chain/cases.json`) | Input | Visible result |
+|---|---|---|
+| pass: `tip_signed_intact` | pasted, and again as a file | `INTACT: all 3 entries recompute and link from genesis to seq 3, 2 tip signature(s) verified. Nothing was changed, inserted, removed or reordered.` |
+| tampered: `v0_2_issuer_id_tampered` | pasted | `BROKEN (CHAIN_HASH_MISMATCH): Entry seq 2 (01WARD-P9-E002) was changed after it was witnessed: the chain hash recomputed from its own fields is b8a7062b550a1e91e73a14360a0328ce0654a946526a8009fc293eb02b3ece24 but the entry says e981f1476c4a076a514d57f4ba8f74d506d64a6fbc061a9d0761b07929e46b56.` |
+| tampered: `sdk_tampered_bad_signature` | file | `BROKEN (TIP_SIGNATURE_INVALID): the signature on tip tip-badsig-001 at seq 3 does not verify with the key given.` |
+
+Neither browser made a request other than the `file://` page itself, and neither logged a page error.
+Both browsers have Ed25519, so the page's "no Ed25519" message was not seen in this run. Screenshots
+of the result box for the signed pass case and the bad tip signature case, in each browser, are in
+`test/browser/out/`.
+
+To rerun (Node 18 or later; Playwright is installed in a scratch directory, never as a dependency of
+this repo):
+
+```sh
+export PW_DIR="$HOME/.cache/ward-pw"
+npm install --prefix "$PW_DIR" playwright@1.66.0
+(cd "$PW_DIR" && npx playwright install --with-deps chromium firefox)
+PW_DIR="$PW_DIR" node verifiers/web/test/browser/drive.mjs           # exit 0: every case passed
+SHOTS=1 PW_DIR="$PW_DIR" node verifiers/web/test/browser/drive.mjs   # also write result screenshots to test/browser/out/
+```
+
 ## What this does not establish
 
 - That a given browser runs the page correctly: the conformance runner runs the module under Node's
-  WebCrypto. The page's own self-test is the in-browser check.
+  WebCrypto. The page's own self-test is the in-browser check, and `test/browser/drive.mjs` is the
+  real-browser run, proven only for the browsers and versions listed under "Tested browsers". Safari
+  and Edge were not run.
 - Who holds a key. A `VALID` result says the key set signed by the root you pinned vouches for the key;
   pinning the right root is your decision (KEYSET.md section 9).
 - `quox-sortkeys-v1` (frozen VOLT bundle profile) verification.
