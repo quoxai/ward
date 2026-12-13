@@ -323,11 +323,12 @@ const handlers = [
     const payload = W.jcsBytes(get(f, 'message'));
     assert.equal(W.toHex(payload), get(f, 'message_jcs_hex'));
     const ct = W.utf8(get(f, 'content_type'));
-    assert.ok(ct.length < 24);
+    assert.ok(ct.length < 256);
+    const textHead = (n) => (n < 24 ? [0x60 | n] : [0x78, n]);
     const kid = W.fromHex(get(k, 'key_id'));
     const canonLabel = W.utf8('canon');
     const canonValue = W.utf8('jcs-rfc8785');
-    const prot = new Uint8Array([0xa4, 0x01, 0x27, 0x03, 0x60 | ct.length, ...ct, 0x04, 0x48, ...kid, 0x60 | canonLabel.length, ...canonLabel, 0x60 | canonValue.length, ...canonValue]);
+    const prot = new Uint8Array([0xa4, 0x01, 0x27, 0x03, ...textHead(ct.length), ...ct, 0x04, 0x48, ...kid, 0x60 | canonLabel.length, ...canonLabel, 0x60 | canonValue.length, ...canonValue]);
     const bstrHead = (n) => (n < 24 ? [0x40 | n] : n < 256 ? [0x58, n] : [0x59, n >> 8, n & 0xff]);
     for (const v of get(f, 'vectors')) {
       const env = get(get(v, 'inputs'), 'envelope');
